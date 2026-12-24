@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -41,7 +42,7 @@ interface PromptItem {
   variableValues?: VariableValues;
 }
 
-const APP_VERSION = "2.3.1";
+const APP_VERSION = "2.3.2";
 
 const WEEK_LABELS = ["L", "M", "M", "J", "V", "S", "D"];
 
@@ -336,6 +337,8 @@ function App() {
   const [previewMode, setPreviewMode] = useState(false);
   const [activeVar, setActiveVar] = useState<string | null>(null);
   const [varFocusTick, setVarFocusTick] = useState(0);
+  const gutterMirrorRef = useRef<HTMLDivElement>(null);
+  const [gutter, setGutter] = useState({ rows: 1, lineHeight: 27 });
   const pendingFocusRef = useRef<string | null>(null);
   const [detectDialog, setDetectDialog] = useState<{
     detection: DetectionResult;
@@ -389,6 +392,45 @@ function App() {
     setPreviewMode(false);
     setActiveVar(null);
   }, [selectedId]);
+
+  const previewActive =
+    previewMode && selectedVariables.length > 0 && Boolean(selectedPrompt);
+  const mirrorText = previewActive ? selectedPreview : selectedBody;
+  const mirrorLines = useMemo(() => mirrorText.split("\n"), [mirrorText]);
+
+  // Mide el alto real de cada línea lógica en un espejo invisible con la misma
+  // tipografía y ancho que el cuerpo: así los números de línea cubren también
+  // las filas que genera el ajuste de línea (soft wrap).
+  function measureGutter() {
+    const mirror = gutterMirrorRef.current;
+    if (!mirror) return;
+    const lh = parseFloat(getComputedStyle(mirror).lineHeight) || 27;
+    let total = 0;
+    for (const child of Array.from(mirror.children) as HTMLElement[]) {
+      const h = child.getBoundingClientRect().height;
+      total += Math.max(1, Math.round(h / lh));
+    }
+    const rows = Math.max(1, total);
+    setGutter((prev) =>
+      prev.rows === rows && prev.lineHeight === lh ? prev : { rows, lineHeight: lh }
+    );
+  }
+
+  useLayoutEffect(() => {
+    const mirror = gutterMirrorRef.current;
+    if (!mirror) return;
+    measureGutter();
+    const observer = new ResizeObserver(() => measureGutter());
+    observer.observe(mirror);
+    let cancelled = false;
+    document.fonts?.ready.then(() => {
+      if (!cancelled) measureGutter();
+    });
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
+  }, [mirrorText, previewActive, selectedId, panelOpen]);
 
   // Cuando se copia desde la lista y faltan variables, esperamos a que el
   // prompt quede montado para enfocar su primera variable pendiente.
@@ -714,8 +756,8 @@ function App() {
         onDoubleClick={toggleWindowMaximize}
       >
         <div
-          className={`flex shrink-0 items-center gap-3 pl-4 ${
-            panelOpen ? "w-[280px] bg-[#121212]" : "w-auto"
+          className={`flex shrink-0 items-center gap-3 overflow-hidden pl-4 transition-[width,background-color] duration-[340ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            panelOpen ? "w-[280px] bg-[#121212]" : "w-[190px] bg-transparent"
           }`}
         >
           <div className="flex items-center gap-2">
@@ -795,8 +837,18 @@ function App() {
 
       <div className="flex min-h-0 flex-1">
         {/* Sidebar */}
-        {panelOpen && (
-          <aside className="flex w-[280px] shrink-0 flex-col overflow-hidden border-r border-white/[0.07] bg-[#121212]">
+        <aside
+          aria-hidden={!panelOpen}
+          inert={!panelOpen}
+          className={`sidebar-shell flex shrink-0 flex-col overflow-hidden border-r bg-[#121212] ${
+            panelOpen ? "w-[280px] border-white/[0.07]" : "w-0 border-r-0 border-transparent"
+          }`}
+        >
+          <div
+            className={`flex min-h-0 w-[280px] flex-1 flex-col overflow-hidden transition-[opacity,transform] duration-[300ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              panelOpen ? "translate-x-0 opacity-100" : "-translate-x-6 opacity-0"
+            }`}
+          >
             <div className="flex items-center justify-between px-5 pb-3 pt-3">
               <span className="flex items-center gap-1.5 text-[18px] font-semibold leading-none tracking-[-0.02em] text-[#FFFFFF]">
                 Prompty
@@ -1021,8 +1073,8 @@ function App() {
                 )}
               </div>
             </div>
-          </aside>
-        )}
+          </div>
+        </aside>
 
         {/* Área principal */}
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#0E0E0E]">
@@ -1287,52 +1339,65 @@ function App() {
                     />
                   </div>
 
-                  {/* Cuerpo con números de línea */}
+                  {/* Cuerpo con números de línea (incluye filas por wrap) */}
                   <div className="mt-6 flex items-start gap-5">
                     <div
                       aria-hidden="true"
-                      className="w-6 shrink-0 select-none pt-0.5 text-right text-[12px] leading-[2] tracking-tight text-[#FFFFFF]/20 tabular-nums"
+                      className="w-6 shrink-0 select-none text-right text-[12px] tabular-nums text-[#FFFFFF]/20"
                     >
-                      {Array.from(
-                        {
-                          length: Math.max(
-                            1,
-                            (previewMode && selectedVariables.length > 0
-                              ? selectedPreview
-                              : selectedPrompt.body
-                            ).split("\n").length
-                          ),
-                        },
-                        (_, i) => (
-                          <div key={i}>{i + 1}</div>
-                        )
-                      )}
+                      {Array.from({ length: gutter.rows }, (_, i) => (
+                        <div
+                          key={i}
+                          style={{
+                            height: gutter.lineHeight,
+                            lineHeight: `${gutter.lineHeight}px`,
+                          }}
+                        >
+                          {i + 1}
+                        </div>
+                      ))}
                     </div>
 
-                    {previewMode && selectedVariables.length > 0 ? (
+                    <div className="relative min-w-0 flex-1">
+                      {/* Espejo invisible para medir filas visuales */}
                       <div
-                        aria-label="Vista previa del prompt"
-                        className="min-h-[300px] min-w-0 flex-1 select-text"
+                        ref={gutterMirrorRef}
+                        aria-hidden="true"
+                        className="pointer-events-none invisible absolute inset-x-0 top-0 select-none whitespace-pre-wrap break-words text-[13.5px] leading-[2]"
                       >
-                        <TemplatePreview
-                          body={selectedPrompt.body}
-                          values={selectedPrompt.variableValues}
-                          className="text-[13.5px] leading-[2] text-[#FFFFFF]/85"
-                        />
+                        {mirrorLines.map((line, i) => (
+                          <div key={i}>{line === "" ? "\u200b" : line}</div>
+                        ))}
                       </div>
-                    ) : (
-                      <textarea
-                        value={selectedPrompt.body}
-                        onChange={(e) =>
-                          updatePrompt(selectedPrompt.id, { body: e.target.value })
-                        }
-                        onPaste={handleBodyPaste}
-                        placeholder="Escribí o pegá tu prompt acá... Usá {{variable}} para crear variables editables."
-                        rows={Math.max(12, selectedPrompt.body.split("\n").length)}
-                        spellCheck={false}
-                        className="min-h-[300px] flex-1 resize-none border-0 bg-transparent p-0 text-[13.5px] leading-[2] text-[#FFFFFF]/85 caret-[#FF6200] placeholder-[#FFFFFF]/20 focus:outline-none selection:bg-[#FF6200]/30"
-                      />
-                    )}
+
+                      {previewActive ? (
+                        <div
+                          aria-label="Vista previa del prompt"
+                          className="min-h-[300px] min-w-0 flex-1 select-text"
+                        >
+                          <TemplatePreview
+                            body={selectedPrompt.body}
+                            values={selectedPrompt.variableValues}
+                            className="text-[13.5px] leading-[2] text-[#FFFFFF]/85"
+                          />
+                        </div>
+                      ) : (
+                        <textarea
+                          value={selectedPrompt.body}
+                          onChange={(e) =>
+                            updatePrompt(selectedPrompt.id, { body: e.target.value })
+                          }
+                          onPaste={handleBodyPaste}
+                          placeholder="Escribí o pegá tu prompt acá... Usá {{variable}} para crear variables editables."
+                          spellCheck={false}
+                          wrap="soft"
+                          style={{
+                            height: Math.max(300, gutter.rows * gutter.lineHeight),
+                          }}
+                          className="block min-h-[300px] w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-[13.5px] leading-[2] text-[#FFFFFF]/85 caret-[#FF6200] placeholder-[#FFFFFF]/20 focus:outline-none selection:bg-[#FF6200]/30"
+                        />
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>

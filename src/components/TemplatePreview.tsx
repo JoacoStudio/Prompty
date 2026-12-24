@@ -17,7 +17,7 @@ export function TemplatePreview({
   const isEmpty = parts.length === 1 && parts[0].type === "text" && parts[0].text === "";
 
   return (
-    <pre className={`whitespace-pre-wrap break-words font-mono ${className}`}>
+    <pre className={`whitespace-pre-wrap break-words ${className}`}>
       {isEmpty ? (
         <span className="text-[#FFFFFF]/20">Nada para previsualizar todavía.</span>
       ) : (

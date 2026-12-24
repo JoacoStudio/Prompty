@@ -53,3 +53,11 @@ body {
 .anim-delay-3 {
   animation-delay: 240ms;
 }
+
+/* Sidebar: al cerrarse se contrae y el área principal se expande a los costados */
+.sidebar-shell {
+  transition:
+    width 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 340ms ease;
+  will-change: width;
+}

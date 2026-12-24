@@ -21,7 +21,7 @@
 ## ✨ Por qué Prompty
 
 - **Local y privado.** Todo se guarda en tu equipo y funciona sin conexión: sin cuentas, sin nube y sin telemetría.
-- **Editor pensado para prompts.** Panel oscuro a pantalla completa, título grande, etiquetas con `#`, numeración de líneas y modo enfoque para concentrarte.
+- **Editor pensado para prompts.** Panel oscuro a pantalla completa, título grande, etiquetas con `#`, numeración en cada línea visible (incluidas las que se parten por ajuste de línea) y modo enfoque con expansión animada del área de trabajo.
 - **Variables editables.** Escribí `{{variable}}` en el cuerpo y completá sus valores en la barra inferior, una variable por vez: `Enter` o `Tab` pasa a la siguiente y, al completar la última, `Enter` copia el prompt resuelto. Si pegás un prompt generado por una IA con `[TEMA]`, `<tono>` o `{tema}`, Prompty los detecta y te ofrece convertirlos a su formato.
 - **Organización simple.** Carpetas con color y contador, búsqueda al instante, borradores, recientes y un panel de inicio con métricas en dot-matrix.
 - **Copiar en un clic.** Copiá cualquier prompt al portapapeles y llevá un registro semanal de copias.
@@ -125,7 +125,6 @@ npm run tauri build    # genera los instaladores para tu sistema
 │       ├── AppIcon.tsx         # Iconos Majesticons empaquetados (offline)
 │       ├── DotMatrix.tsx       # Widgets dot-matrix del inicio
 │       ├── VariablesBar.tsx    # Barra de completado paso a paso
-│       ├── InlineVariables.tsx.disabled  # Modelo de relleno en línea (opción A, no compila)
 │       ├── ConvertVariablesDialog.tsx
 │       └── TemplatePreview.tsx
 ├── src-tauri/                  # Backend y configuración de Tauri 2
