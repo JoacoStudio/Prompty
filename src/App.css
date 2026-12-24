@@ -1,0 +1,13 @@
+@import "tailwindcss";
+@import "@fontsource/jetbrains-mono/100.css";
+@import "@fontsource/jetbrains-mono/300.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
+@import "@fontsource/jetbrains-mono/700.css";
+
+body {
+  margin: 0;
+  font-family: "JetBrains Mono", monospace;
+  background-color: #0e0e0e;
+  color: #ededed;
+}
