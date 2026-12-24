@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "prompty",
-  "version": "0.1.0",
+  "version": "2.2.0",
   "identifier": "com.juaquito.prompty",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -14,7 +14,10 @@
       {
         "title": "Prompty",
         "width": 1280,
-        "height": 832
+        "height": 832,
+        "decorations": false,
+        "minWidth": 960,
+        "minHeight": 640
       }
     ],
     "security": {

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { Icon } from "@iconify/react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { Icon } from "./components/AppIcon";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   DotFolderBars,
   DotNumber,
@@ -30,44 +31,30 @@ const GREETINGS = [
 ];
 
 const NAV_ITEMS: { id: Exclude<Section, "ajustes">; label: string; icon: string }[] = [
-  { id: "inicio", label: "Inicio", icon: "majesticons:home" },
-  { id: "carpetas", label: "Carpetas", icon: "majesticons:folder" },
-  { id: "borrador", label: "Borrador", icon: "majesticons:paper-fold" },
+  { id: "inicio", label: "Inicio", icon: "majesticons:home-line" },
+  { id: "carpetas", label: "Carpetas", icon: "majesticons:folder-line" },
+  { id: "borrador", label: "Borrador", icon: "majesticons:paper-fold-line" },
 ];
 
-const INITIAL_FOLDERS = ["Desarrollo", "UI/UX", "Ideas"];
-
-const INITIAL_PROMPTS: PromptItem[] = [
-  {
-    id: "1",
-    title: "Arquitectura de app desktop",
-    body: "Actuá como arquitecto senior. Necesito diseñar una aplicación desktop con Tauri v2, React, TypeScript y SQLite local. Detallá la estructura de carpetas, el modelo de datos mínimo y los primeros 3 pasos concretos.",
-    folder: "Desarrollo",
-    tags: ["tauri", "arquitectura"],
-    isDraft: false,
-    updatedAt: Date.now() - 86400_000,
-  },
-  {
-    id: "2",
-    title: "Revisar sistema de diseño",
-    body: "Revisá esta interfaz dark mode con paleta #0E0E0E, #FFFFFF y acento #FF6200. Sugerí mejoras puntuales de jerarquía visual, contraste y espaciado sin agregar ruido innecesario.",
-    folder: "UI/UX",
-    tags: ["diseño", "ui"],
-    isDraft: false,
-    updatedAt: Date.now() - 3600_000 * 5,
-  },
-  {
-    id: "3",
-    title: "Refactorizar componente React",
-    body: "Analizá este componente de React + TypeScript y simplificá la lógica de estado manteniendo exactamente el mismo comportamiento visual. Explicá brevemente qué cambiaste.",
-    folder: "Desarrollo",
-    tags: ["react", "refactor"],
-    isDraft: true,
-    updatedAt: Date.now() - 1800_000,
-  },
+const FOLDER_COLORS = [
+  "text-[#FF6200]",
+  "text-[#5B9DFF]",
+  "text-[#4ADE80]",
+  "text-[#A78BFA]",
+  "text-[#F87171]",
 ];
 
-const INITIAL_WEEKLY_COPIES = [2, 4, 1, 5, 3, 0, 2];
+interface NavSnapshot {
+  section: Section;
+  selectedId: string | null;
+  folder: string | null;
+}
+
+const INITIAL_FOLDERS: string[] = [];
+
+const INITIAL_PROMPTS: PromptItem[] = [];
+
+const INITIAL_WEEKLY_COPIES = [0, 0, 0, 0, 0, 0, 0];
 
 function formatRelative(ts: number): string {
   const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
@@ -79,29 +66,206 @@ function formatRelative(ts: number): string {
   return `${diffD}d`;
 }
 
-function PromptyLogo() {
+const BTN_ACCENT =
+  "flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#FF6200]/40 bg-transparent px-3 text-[12px] font-medium text-[#FF6200] transition-colors hover:border-[#FF6200]/70 hover:bg-[#FF6200]/[0.06]";
+
+const BTN_ICON =
+  "flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-white/[0.10] bg-transparent text-[#FFFFFF]/60 transition-colors hover:border-white/[0.20] hover:text-[#FFFFFF]";
+
+function PanelShell({
+  toolbar,
+  children,
+  footer,
+}: {
+  toolbar: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0D0D0D] anim-slide-up">
+      <div className="flex items-center justify-between gap-3 px-5 pb-2 pt-5">{toolbar}</div>
+      <div className="flex-1 overflow-y-auto px-8 pb-10 pt-6">{children}</div>
+      {footer && (
+        <div className="flex items-center justify-between border-t border-white/[0.06] px-8 py-3 text-[11px] text-[#FFFFFF]/30">
+          {footer}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ToolbarTitle({
+  icon,
+  label,
+  badge,
+}: {
+  icon: string;
+  label: string;
+  badge?: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 items-center gap-2.5">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.10] text-[#FF6200]">
+        <Icon icon={icon} className="size-[16px]" />
+      </span>
+      <span className="truncate text-[13px] font-medium text-[#FFFFFF]/90">{label}</span>
+      {badge !== undefined && (
+        <span className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.10] px-1.5 text-[11px] tabular-nums text-[#FFFFFF]/45">
+          {badge}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function SidebarToggleIcon({ open }: { open: boolean }) {
   return (
     <svg
       width="18"
-      height="22"
-      viewBox="0 0 24 28"
+      height="18"
+      viewBox="0 0 24 24"
       fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-label="Prompty logo"
-      className="shrink-0"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
     >
-      <line x1="4" y1="8.5" x2="4" y2="19.5" stroke="#FFFFFF" strokeWidth="0.8" />
-      <circle cx="4" cy="8.5" r="2" fill="#FFFFFF" />
-      <circle cx="4" cy="19.5" r="2" fill="#FFFFFF" />
-
-      <line x1="12" y1="3" x2="12" y2="25" stroke="#FFFFFF" strokeWidth="0.8" />
-      <circle cx="12" cy="3" r="2" fill="#FFFFFF" />
-      <circle cx="12" cy="25" r="2" fill="#FFFFFF" />
-
-      <line x1="20" y1="8.5" x2="20" y2="19.5" stroke="#FFFFFF" strokeWidth="0.8" />
-      <circle cx="20" cy="8.5" r="2" fill="#FFFFFF" />
-      <circle cx="20" cy="19.5" r="2" fill="#FFFFFF" />
+      <rect x="3" y="4" width="18" height="16" rx="3.5" />
+      <line x1="9" y1="4" x2="9" y2="20" />
+      {open && (
+        <rect x="4.5" y="5.5" width="3.4" height="13" rx="1.7" fill="currentColor" stroke="none" opacity="0.45" />
+      )}
     </svg>
+  );
+}
+
+function SideRow({
+  icon,
+  label,
+  active = false,
+  onClick,
+  iconClassName,
+  trailing,
+}: {
+  icon: string;
+  label: string;
+  active?: boolean;
+  onClick: () => void;
+  iconClassName?: string;
+  trailing?: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-current={active ? "page" : undefined}
+      className={`group flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 px-3 text-left text-[14px] transition-colors ${
+        active
+          ? "bg-white/[0.06] text-[#FFFFFF]"
+          : "bg-transparent text-[#FFFFFF]/80 hover:bg-white/[0.04] hover:text-[#FFFFFF]"
+      }`}
+    >
+      <Icon
+        icon={icon}
+        className={`size-[17px] shrink-0 transition-colors ${
+          iconClassName ?? (active ? "text-[#FF6200]" : "text-[#FFFFFF]/55 group-hover:text-[#FFFFFF]/80")
+        }`}
+      />
+      <span className="flex-1 truncate">{label}</span>
+      {trailing}
+    </button>
+  );
+}
+
+type ResizeDirection =
+  | "North"
+  | "South"
+  | "East"
+  | "West"
+  | "NorthEast"
+  | "NorthWest"
+  | "SouthEast"
+  | "SouthWest";
+
+function inTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+async function windowAction(action: "minimize" | "close" | "fullscreen"): Promise<boolean | null> {
+  if (!inTauri()) return null;
+  try {
+    const win = getCurrentWindow();
+    if (action === "minimize") {
+      await win.minimize();
+      return null;
+    }
+    if (action === "close") {
+      await win.close();
+      return null;
+    }
+    const fullscreen = await win.isFullscreen();
+    await win.setFullscreen(!fullscreen);
+    return !fullscreen;
+  } catch {
+    return null;
+  }
+}
+
+function startWindowDrag(e: ReactMouseEvent<HTMLElement>) {
+  if (e.button !== 0 || !inTauri()) return;
+  if ((e.target as HTMLElement).closest("button")) return;
+  void getCurrentWindow().startDragging().catch(() => {});
+}
+
+function toggleWindowMaximize(e: ReactMouseEvent<HTMLElement>) {
+  if (!inTauri()) return;
+  if ((e.target as HTMLElement).closest("button")) return;
+  void getCurrentWindow().toggleMaximize().catch(() => {});
+}
+
+function startWindowResize(e: ReactMouseEvent<HTMLElement>, direction: ResizeDirection) {
+  if (e.button !== 0 || !inTauri()) return;
+  e.preventDefault();
+  void getCurrentWindow().startResizeDragging(direction).catch(() => {});
+}
+
+function ResizeHandles() {
+  return (
+    <>
+      <div
+        onMouseDown={(e) => startWindowResize(e, "North")}
+        className="fixed left-3 right-3 top-0 z-50 h-1.5 cursor-ns-resize"
+      />
+      <div
+        onMouseDown={(e) => startWindowResize(e, "South")}
+        className="fixed bottom-0 left-3 right-3 z-50 h-1.5 cursor-ns-resize"
+      />
+      <div
+        onMouseDown={(e) => startWindowResize(e, "West")}
+        className="fixed bottom-3 left-0 top-3 z-50 w-1.5 cursor-ew-resize"
+      />
+      <div
+        onMouseDown={(e) => startWindowResize(e, "East")}
+        className="fixed bottom-3 right-0 top-3 z-50 w-1.5 cursor-ew-resize"
+      />
+      <div
+        onMouseDown={(e) => startWindowResize(e, "NorthWest")}
+        className="fixed left-0 top-0 z-50 size-3 cursor-nwse-resize"
+      />
+      <div
+        onMouseDown={(e) => startWindowResize(e, "NorthEast")}
+        className="fixed right-0 top-0 z-50 size-3 cursor-nesw-resize"
+      />
+      <div
+        onMouseDown={(e) => startWindowResize(e, "SouthWest")}
+        className="fixed bottom-0 left-0 z-50 size-3 cursor-nesw-resize"
+      />
+      <div
+        onMouseDown={(e) => startWindowResize(e, "SouthEast")}
+        className="fixed bottom-0 right-0 z-50 size-3 cursor-nwse-resize"
+      />
+    </>
   );
 }
 
@@ -117,15 +281,27 @@ function loadJson<T>(key: string, fallback: T): T {
 function App() {
   const [activeSection, setActiveSection] = useState<Section>("inicio");
   const [panelOpen, setPanelOpen] = useState(true);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [bellOpen, setBellOpen] = useState(false);
+  const [recentsOpen, setRecentsOpen] = useState(true);
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [viewFolderOpen, setViewFolderOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [navHist, setNavHist] = useState<{ stack: NavSnapshot[]; idx: number }>(() => ({
+    stack: [{ section: "inicio", selectedId: null, folder: null }],
+    idx: 0,
+  }));
+  const skipHistRef = useRef(false);
+  const firstHistRef = useRef(true);
 
   const [prompts, setPrompts] = useState<PromptItem[]>(() =>
-    loadJson("prompty_prompts_v2", INITIAL_PROMPTS)
+    loadJson("prompty_prompts_v3", INITIAL_PROMPTS)
   );
   const [folders, setFolders] = useState<string[]>(() =>
-    loadJson("prompty_folders_v2", INITIAL_FOLDERS)
+    loadJson("prompty_folders_v3", INITIAL_FOLDERS)
   );
   const [weeklyCopies, setWeeklyCopies] = useState<number[]>(() =>
-    loadJson("prompty_copies_v2", INITIAL_WEEKLY_COPIES)
+    loadJson("prompty_copies_v3", INITIAL_WEEKLY_COPIES)
   );
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -139,15 +315,15 @@ function App() {
   );
 
   useEffect(() => {
-    localStorage.setItem("prompty_prompts_v2", JSON.stringify(prompts));
+    localStorage.setItem("prompty_prompts_v3", JSON.stringify(prompts));
   }, [prompts]);
 
   useEffect(() => {
-    localStorage.setItem("prompty_folders_v2", JSON.stringify(folders));
+    localStorage.setItem("prompty_folders_v3", JSON.stringify(folders));
   }, [folders]);
 
   useEffect(() => {
-    localStorage.setItem("prompty_copies_v2", JSON.stringify(weeklyCopies));
+    localStorage.setItem("prompty_copies_v3", JSON.stringify(weeklyCopies));
   }, [weeklyCopies]);
 
   const selectedPrompt = useMemo(
@@ -236,7 +412,10 @@ function App() {
     if (!clean || folders.includes(clean)) return;
     setFolders((prev) => [...prev, clean]);
     setSelectedFolder(clean);
+    setActiveSection("carpetas");
     setNewFolderName("");
+    setNewFolderOpen(false);
+    setViewFolderOpen(false);
   }
 
   async function copyPrompt(item: PromptItem) {
@@ -252,419 +431,946 @@ function App() {
     setTimeout(() => setCopiedId((cur) => (cur === item.id ? null : cur)), 1600);
   }
 
+  useEffect(() => {
+    if (!inTauri()) return;
+    void getCurrentWindow()
+      .isFullscreen()
+      .then(setIsFullscreen)
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const next = { section: activeSection, selectedId, folder: selectedFolder };
+    if (firstHistRef.current) {
+      firstHistRef.current = false;
+      setNavHist((h) => ({ ...h, stack: [next], idx: 0 }));
+      return;
+    }
+    if (skipHistRef.current) {
+      skipHistRef.current = false;
+      return;
+    }
+    setNavHist((h) => {
+      const last = h.stack[h.idx];
+      if (last && last.section === next.section && last.selectedId === next.selectedId && last.folder === next.folder) {
+        return h;
+      }
+      const stack = [...h.stack.slice(0, h.idx + 1), next].slice(-50);
+      return { stack, idx: stack.length - 1 };
+    });
+  }, [activeSection, selectedId, selectedFolder]);
+
+  function gotoHist(target: number) {
+    if (target < 0 || target >= navHist.stack.length) return;
+    const snapshot = navHist.stack[target];
+    skipHistRef.current = true;
+    setNavHist((h) => ({ ...h, idx: target }));
+    setActiveSection(snapshot.section);
+    setSelectedId(snapshot.selectedId);
+    setSelectedFolder(snapshot.folder);
+  }
+
+  const viewMeta =
+    activeSection === "ajustes"
+      ? { icon: "majesticons:settings-cog-line", label: "Ajustes" }
+      : selectedPrompt
+        ? { icon: "majesticons:edit-pen-2-line", label: selectedPrompt.title || "Sin título" }
+        : {
+            icon: NAV_ITEMS.find((i) => i.id === activeSection)?.icon ?? "majesticons:home-line",
+            label: activeLabel,
+          };
+
   function handleSectionChange(section: Section) {
     setActiveSection(section);
-    if (section === "ajustes") {
-      setSelectedId(null);
-    } else if (section !== "carpetas") {
+    setSelectedId(null);
+    if (section !== "carpetas") {
       setSelectedFolder(null);
     }
   }
 
   return (
-    <div className="h-screen w-screen bg-[#0E0E0E] text-[#FFFFFF] flex overflow-hidden select-none">
-      {/* Rail izquierdo minimalista */}
-      <aside className="w-14 h-screen shrink-0 py-6 bg-[#0E0E0E] border-r border-[#FFFFFF]/[0.06] flex flex-col justify-between items-center">
-        <div className="flex flex-col items-center gap-8">
-          <button
-            onClick={() => {
-              setActiveSection("inicio");
-              setSelectedId(null);
-              setSelectedFolder(null);
-            }}
-            title="Prompty"
-            className="size-8 flex items-center justify-center bg-transparent border-0 cursor-pointer opacity-90 hover:opacity-100 transition"
-          >
-            <PromptyLogo />
-          </button>
-
-          <nav className="flex flex-col items-center gap-1.5">
-            {NAV_ITEMS.map((item) => {
-              const isActive = activeSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => handleSectionChange(item.id)}
-                  title={item.label}
-                  className={`size-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer border-0 ${
-                    isActive
-                      ? "text-[#FF6200]"
-                      : "bg-transparent text-[#FFFFFF] hover:text-[#FF6200]"
-                  }`}
-                >
-                  <Icon icon={item.icon} className="size-[18px]" />
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        <button
-          onClick={() => handleSectionChange("ajustes")}
-          title="Ajustes"
-          className={`size-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer border-0 ${
-            activeSection === "ajustes"
-              ? "text-[#FF6200]"
-              : "bg-transparent text-[#FFFFFF] hover:text-[#FF6200]"
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0E0E0E] text-[#FFFFFF] select-none">
+      <ResizeHandles />
+      {/* Barra superior: semáforo, toggle de sidebar, historial y vista actual */}
+      <header
+        className="flex h-11 shrink-0 items-stretch"
+        onMouseDown={startWindowDrag}
+        onDoubleClick={toggleWindowMaximize}
+      >
+        <div
+          className={`flex shrink-0 items-center gap-3 pl-4 ${
+            panelOpen ? "w-[280px] bg-[#121212]" : "w-auto"
           }`}
         >
-          <Icon icon="majesticons:settings-cog" className="size-[18px]" />
-        </button>
-      </aside>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label="Cerrar ventana"
+              title="Cerrar"
+              onClick={() => void windowAction("close")}
+              className="size-3 cursor-pointer rounded-full border-0 bg-[#FF5F57] p-0 transition hover:brightness-110 active:scale-90"
+            >
+            </button>
+            <button
+              type="button"
+              aria-label="Minimizar"
+              title="Minimizar"
+              onClick={() => void windowAction("minimize")}
+              className="size-3 cursor-pointer rounded-full border-0 bg-[#FFBD2E] p-0 transition hover:brightness-110 active:scale-90"
+            >
+            </button>
+            <button
+              type="button"
+              aria-label={isFullscreen ? "Salir de pantalla completa" : "Pantalla completa"}
+              title={isFullscreen ? "Salir de pantalla completa" : "Pantalla completa"}
+              onClick={() =>
+                void windowAction("fullscreen").then((state) => {
+                  if (state !== null) setIsFullscreen(state);
+                })
+              }
+              className="size-3 cursor-pointer rounded-full border-0 bg-[#28C840] p-0 transition hover:brightness-110 active:scale-90"
+            >
+            </button>
+          </div>
 
-      {/* Panel lateral minimalista */}
-      {panelOpen && activeSection !== "ajustes" && (
-        <section
-          key="side-panel"
-          className="w-72 h-screen shrink-0 bg-[#0E0E0E] border-r border-[#FFFFFF]/[0.06] flex flex-col overflow-hidden anim-slide-left"
+          <div className="ml-1.5 flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => setPanelOpen((o) => !o)}
+              title={panelOpen ? "Cerrar sidebar" : "Expandir sidebar"}
+              aria-label={panelOpen ? "Cerrar sidebar" : "Expandir sidebar"}
+              aria-expanded={panelOpen}
+              className="flex size-7 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-[#FFFFFF]/55 transition-colors hover:bg-white/[0.06] hover:text-[#FFFFFF]"
+            >
+              <SidebarToggleIcon open={panelOpen} />
+            </button>
+            <button
+              type="button"
+              onClick={() => gotoHist(navHist.idx - 1)}
+              disabled={navHist.idx <= 0}
+              title="Atrás"
+              aria-label="Atrás"
+              className="flex size-7 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-[#FFFFFF]/55 transition-colors hover:bg-white/[0.06] hover:text-[#FFFFFF] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-[#FFFFFF]/55"
+            >
+              <Icon icon="majesticons:arrow-left-line" className="size-[18px]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => gotoHist(navHist.idx + 1)}
+              disabled={navHist.idx >= navHist.stack.length - 1}
+              title="Adelante"
+              aria-label="Adelante"
+              className="flex size-7 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-[#FFFFFF]/55 transition-colors hover:bg-white/[0.06] hover:text-[#FFFFFF] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-[#FFFFFF]/55"
+            >
+              <Icon icon="majesticons:arrow-right-line" className="size-[18px]" />
+            </button>
+          </div>
+        </div>
+
+        <div
+          className="flex min-w-0 flex-1 items-center gap-2.5 border-b border-l border-white/[0.07] px-5"
         >
-          <div className="h-14 px-5 flex items-center justify-between">
-            <h1 className="text-xs font-medium tracking-wide text-[#FFFFFF]/70 uppercase">
-              {activeLabel}
-            </h1>
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => createPrompt()}
-                title="Nuevo prompt"
-                className="size-7 rounded-md flex items-center justify-center text-[#FFFFFF]/40 hover:text-[#FF6200] transition-colors cursor-pointer bg-transparent border-0"
-              >
-                <Icon icon="majesticons:plus" className="size-4" />
-              </button>
-              <button
-                onClick={() => setPanelOpen(false)}
-                title="Colapsar panel"
-                className="size-7 rounded-md flex items-center justify-center text-[#FFFFFF]/40 hover:text-[#FFFFFF] transition-colors cursor-pointer bg-transparent border-0"
-              >
-                <Icon icon="majesticons:align-right" className="size-4" />
-              </button>
-            </div>
-          </div>
+          <Icon icon={viewMeta.icon} className="size-[18px] shrink-0 text-[#FF6200]" />
+          <span className="truncate text-[13px] font-medium text-[#FFFFFF]/90">
+            {viewMeta.label}
+          </span>
+        </div>
+      </header>
 
-          {/* Buscador plano */}
-          <div className="px-4 pb-3">
-            <div className="flex items-center gap-2 border-b border-[#FFFFFF]/[0.08] pb-2 focus-within:border-[#FF6200]/70 transition-colors">
-              <Icon icon="majesticons:search-line" className="size-3.5 text-[#FFFFFF]/30 shrink-0" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar..."
-                className="w-full bg-transparent text-xs text-[#FFFFFF] placeholder-[#FFFFFF]/25 focus:outline-none select-text"
-              />
-              {search && (
+      <div className="flex min-h-0 flex-1">
+        {/* Sidebar */}
+        {panelOpen && (
+          <aside className="flex w-[280px] shrink-0 flex-col overflow-hidden border-r border-white/[0.07] bg-[#121212]">
+            <div className="flex items-center justify-between px-5 pb-3 pt-3">
+              <span className="flex items-center gap-1.5 text-[18px] font-semibold leading-none tracking-[-0.02em] text-[#FFFFFF]">
+                Prompty
+                <Icon icon="majesticons:chevron-down-line" className="size-4 text-[#FFFFFF]/40" />
+              </span>
+              <div className="flex items-center gap-1">
                 <button
-                  onClick={() => setSearch("")}
-                  className="text-[#FFFFFF]/30 hover:text-[#FFFFFF] cursor-pointer bg-transparent border-0 text-xs"
+                  type="button"
+                  onClick={() => {
+                    setSearchOpen((o) => !o);
+                    if (searchOpen) setSearch("");
+                  }}
+                  title="Buscar"
+                  aria-label="Buscar"
+                  aria-expanded={searchOpen}
+                  className={`flex size-7 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent transition-colors hover:bg-white/[0.06] hover:text-[#FFFFFF] ${
+                    searchOpen ? "text-[#FF6200]" : "text-[#FFFFFF]/55"
+                  }`}
                 >
-                  ×
+                  <Icon icon="majesticons:search-line" className="size-[18px]" />
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setBellOpen((o) => !o)}
+                  title="Novedades"
+                  aria-label="Novedades"
+                  aria-expanded={bellOpen}
+                  className={`relative flex size-7 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent transition-colors hover:bg-white/[0.06] hover:text-[#FFFFFF] ${
+                    bellOpen ? "text-[#FF6200]" : "text-[#FFFFFF]/55"
+                  }`}
+                >
+                  <Icon icon="majesticons:bell-line" className="size-[18px]" />
+                  {draftsCount > 0 && (
+                    <span className="absolute right-1 top-1 size-1.5 rounded-full bg-[#FF6200]" />
+                  )}
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div className="flex-1 overflow-y-auto px-3 pb-4 flex flex-col gap-3">
-            {activeSection === "carpetas" && (
-              <div className="flex flex-col gap-2 px-1">
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    onClick={() => setSelectedFolder(null)}
-                    className={`px-2 py-0.5 rounded text-[10px] cursor-pointer border-0 transition ${
-                      selectedFolder === null
-                        ? "text-[#FF6200] font-medium"
-                        : "text-[#FFFFFF]/45 hover:text-[#FFFFFF]/80 bg-transparent"
-                    }`}
-                  >
-                    Todas
-                  </button>
-                  {folders.map((folder) => (
-                    <button
-                      key={folder}
-                      onClick={() =>
-                        setSelectedFolder((cur) => (cur === folder ? null : folder))
-                      }
-                      className={`px-2 py-0.5 rounded text-[10px] cursor-pointer border-0 transition ${
-                        selectedFolder === folder
-                          ? "text-[#FF6200] font-medium"
-                          : "text-[#FFFFFF]/45 hover:text-[#FFFFFF]/80 bg-transparent"
-                      }`}
-                    >
-                      {folder}
-                    </button>
-                  ))}
-                </div>
-
-                <input
-                  type="text"
-                  value={newFolderName}
-                  onChange={(e) => setNewFolderName(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && addFolder()}
-                  placeholder="+ Nueva carpeta"
-                  className="w-full bg-transparent border-b border-[#FFFFFF]/[0.08] py-1 text-[11px] text-[#FFFFFF] placeholder-[#FFFFFF]/25 focus:outline-none focus:border-[#FF6200]/70 select-text"
-                />
+            {bellOpen && (
+              <div className="mx-5 mb-3 rounded-lg border border-white/[0.07] bg-white/[0.03] px-3 py-2 text-[10px] text-[#FFFFFF]/55">
+                {draftsCount > 0
+                  ? `Tenés ${draftsCount} borrador${draftsCount === 1 ? "" : "es"} sin publicar.`
+                  : "Todo al día."}
               </div>
             )}
 
-            {/* Lista limpia sin cajas */}
-            <div className="flex flex-col gap-0.5">
-              {filteredPrompts.length === 0 ? (
-                <p className="text-[11px] text-[#FFFFFF]/25 px-2 py-8 text-center">
-                  Vacío
-                </p>
-              ) : (
-                filteredPrompts.map((item) => {
-                  const isSelected = item.id === selectedId;
-                  return (
-                    <div
-                      key={item.id}
-                      onClick={() => setSelectedId(item.id)}
-                      className={`group rounded-lg px-3 py-2.5 transition-colors cursor-pointer ${
-                        isSelected
-                          ? "bg-[#FFFFFF]/[0.06]"
-                          : "hover:bg-[#FFFFFF]/[0.03]"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <p
-                          className={`text-xs truncate ${
-                            isSelected
-                              ? "text-[#FFFFFF] font-medium"
-                              : "text-[#FFFFFF]/75"
-                          }`}
-                        >
-                          {item.title || "Sin título"}
-                        </p>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            copyPrompt(item);
-                          }}
-                          title="Copiar"
-                          className={`shrink-0 text-[10px] transition cursor-pointer bg-transparent border-0 ${
-                            copiedId === item.id
-                              ? "text-[#FF6200]"
-                              : "text-[#FFFFFF]/30 opacity-0 group-hover:opacity-100 hover:text-[#FF6200]"
-                          }`}
-                        >
-                          {copiedId === item.id ? "✓" : "Copiar"}
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 mt-1 text-[10px] text-[#FFFFFF]/30">
-                        <span>{item.folder}</span>
-                        <span>·</span>
-                        <span>{formatRelative(item.updatedAt)}</span>
-                        {item.isDraft && (
-                          <span className="text-[#FF6200]/80">· borrador</span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Área principal */}
-      <main className="flex-1 h-screen flex flex-col bg-[#0E0E0E] overflow-hidden">
-        {!panelOpen && activeSection !== "ajustes" && (
-          <div className="h-14 px-6 flex items-center justify-between">
-            <button
-              onClick={() => setPanelOpen(true)}
-              title="Expandir panel"
-              className="size-7 rounded-md flex items-center justify-center text-[#FFFFFF]/40 hover:text-[#FFFFFF] transition-colors cursor-pointer bg-transparent border-0"
-            >
-              <Icon icon="majesticons:align-right" className="size-4" />
-            </button>
-            <button
-              onClick={() => createPrompt()}
-              className="text-xs text-[#FF6200] hover:opacity-80 cursor-pointer bg-transparent border-0 font-medium transition"
-            >
-              + Nuevo
-            </button>
-          </div>
-        )}
-
-        {activeSection === "ajustes" ? (
-          <div key="ajustes" className="flex-1 p-12 overflow-y-auto select-text anim-slide-up">
-            <div className="max-w-md flex flex-col gap-8">
-              <div>
-                <h2 className="text-lg font-medium text-[#FFFFFF]">Ajustes</h2>
-                <p className="text-xs text-[#FFFFFF]/35 mt-1">
-                  Todo se guarda localmente en tu equipo.
-                </p>
-              </div>
-              <div className="border-t border-[#FFFFFF]/[0.08] pt-6 flex items-center justify-between">
-                <div>
-                  <p className="text-xs text-[#FFFFFF]/80">Datos locales</p>
-                  <p className="text-[11px] text-[#FFFFFF]/35 mt-0.5">
-                    {prompts.length} prompts · {folders.length} carpetas
-                  </p>
-                </div>
-                <button
-                  onClick={() => {
-                    setPrompts(INITIAL_PROMPTS);
-                    setFolders(INITIAL_FOLDERS);
-                    setWeeklyCopies(INITIAL_WEEKLY_COPIES);
-                    setSelectedId(null);
-                  }}
-                  className="text-xs text-[#FFFFFF]/50 hover:text-[#FF6200] cursor-pointer bg-transparent border-0 transition"
-                >
-                  Restaurar
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : selectedPrompt ? (
-          /* Editor minimalista sin cajas */
-          <div key={selectedPrompt.id} className="flex-1 flex flex-col overflow-hidden select-text anim-slide-up">
-            <div className="h-14 px-8 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-4">
-                <button
-                  onClick={() => setSelectedId(null)}
-                  title="Volver"
-                  className="text-[#FFFFFF]/35 hover:text-[#FFFFFF] cursor-pointer bg-transparent border-0 flex items-center transition"
-                >
-                  <Icon icon="majesticons:arrow-left" className="size-4" />
-                </button>
-                <select
-                  value={selectedPrompt.folder}
-                  onChange={(e) =>
-                    updatePrompt(selectedPrompt.id, { folder: e.target.value })
-                  }
-                  className="h-7 bg-[#161616] border border-[#FFFFFF]/15 rounded-md px-2.5 text-[11px] text-[#FFFFFF] focus:outline-none focus:border-[#FF6200] cursor-pointer"
-                >
-                  {folders.map((f) => (
-                    <option key={f} value={f} className="bg-[#161616] text-[#FFFFFF]">
-                      {f}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  onClick={() =>
-                    updatePrompt(selectedPrompt.id, { isDraft: !selectedPrompt.isDraft })
-                  }
-                  className={`text-[11px] cursor-pointer bg-transparent border-0 transition ${
-                    selectedPrompt.isDraft
-                      ? "text-[#FF6200]"
-                      : "text-[#FFFFFF]/35 hover:text-[#FFFFFF]/70"
-                  }`}
-                >
-                  {selectedPrompt.isDraft ? "Borrador" : "Guardado"}
-                </button>
-              </div>
-
-              <div className="flex items-center gap-4">
-                <button
-                  onClick={() => copyPrompt(selectedPrompt)}
-                  className={`text-xs font-medium cursor-pointer bg-transparent border-0 transition flex items-center gap-1.5 ${
-                    copiedId === selectedPrompt.id
-                      ? "text-[#FFFFFF]"
-                      : "text-[#FF6200] hover:opacity-80"
-                  }`}
-                >
-                  <Icon
-                    icon={
-                      copiedId === selectedPrompt.id
-                        ? "majesticons:check"
-                        : "majesticons:clipboard-copy"
-                    }
-                    className="size-3.5"
-                  />
-                  {copiedId === selectedPrompt.id ? "Copiado" : "Copiar"}
-                </button>
-                <button
-                  onClick={() => deletePrompt(selectedPrompt.id)}
-                  title="Eliminar"
-                  className="text-[#FFFFFF]/25 hover:text-red-400 cursor-pointer bg-transparent border-0 flex items-center transition"
-                >
-                  <Icon icon="majesticons:delete-bin" className="size-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-12 py-8">
-              <div className="max-w-2xl mx-auto flex flex-col gap-5">
-                <input
-                  type="text"
-                  value={selectedPrompt.title}
-                  onChange={(e) =>
-                    updatePrompt(selectedPrompt.id, { title: e.target.value })
-                  }
-                  placeholder="Título..."
-                  autoFocus
-                  className="w-full bg-transparent text-2xl font-normal text-[#FFFFFF] placeholder-[#FFFFFF]/20 focus:outline-none border-0 p-0"
-                />
-
-                <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                  {selectedPrompt.tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="inline-flex items-center gap-1 text-[#FFFFFF]/50"
-                    >
-                      #{tag}
-                      <button
-                        onClick={() => removeTag(selectedPrompt, tag)}
-                        className="text-[#FFFFFF]/25 hover:text-[#FF6200] cursor-pointer bg-transparent border-0 p-0 leading-none"
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))}
+            {(searchOpen || search) && (
+              <div className="px-5 pb-3">
+                <div className="flex h-8 items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 transition-colors focus-within:border-[#FF6200]/50">
                   <input
                     type="text"
-                    value={tagInput}
-                    onChange={(e) => setTagInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === ",") {
-                        e.preventDefault();
-                        addTag(selectedPrompt);
-                      }
-                    }}
-                    placeholder="+ tag"
-                    className="bg-transparent text-[11px] text-[#FFFFFF]/70 placeholder-[#FFFFFF]/20 focus:outline-none w-24"
+                    autoFocus
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Buscar..."
+                    className="w-full bg-transparent text-[11px] text-[#FFFFFF] placeholder-[#FFFFFF]/25 focus:outline-none select-text"
                   />
+                  {search && (
+                    <button
+                      type="button"
+                      onClick={() => setSearch("")}
+                      aria-label="Limpiar búsqueda"
+                      className="cursor-pointer border-0 bg-transparent text-xs text-[#FFFFFF]/30 hover:text-[#FFFFFF]"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto px-2.5 pb-5">
+              <nav className="flex flex-col gap-0.5" aria-label="Secciones">
+                <SideRow
+                  icon="majesticons:edit-pen-2-line"
+                  label="Nuevo prompt"
+                  onClick={() => createPrompt()}
+                />
+                {NAV_ITEMS.map((item) => (
+                  <SideRow
+                    key={item.id}
+                    icon={item.icon}
+                    label={item.label}
+                    active={activeSection === item.id}
+                    onClick={() => handleSectionChange(item.id)}
+                  />
+                ))}
+                <SideRow
+                  icon="majesticons:settings-cog-line"
+                  label="Ajustes"
+                  active={activeSection === "ajustes"}
+                  onClick={() => handleSectionChange("ajustes")}
+                />
+              </nav>
+
+              <div className="mt-7">
+                <p className="px-3 pb-1.5 text-[12px] text-[#FFFFFF]/35">Carpetas</p>
+                <div className="flex flex-col gap-0.5">
+                  <SideRow
+                    icon="majesticons:folder-line"
+                    label="Todas"
+                    active={activeSection === "carpetas" && selectedFolder === null}
+                    iconClassName="text-[#FFFFFF]/45"
+                    onClick={() => {
+                      setActiveSection("carpetas");
+                      setSelectedFolder(null);
+                      setSelectedId(null);
+                    }}
+                  />
+                  {folders.map((folder, idx) => (
+                    <SideRow
+                      key={folder}
+                      icon="majesticons:folder-line"
+                      label={folder}
+                      active={activeSection === "carpetas" && selectedFolder === folder}
+                      iconClassName={FOLDER_COLORS[idx % FOLDER_COLORS.length]}
+                      onClick={() => {
+                        setActiveSection("carpetas");
+                        setSelectedId(null);
+                        setSelectedFolder((cur) => (cur === folder ? null : folder));
+                      }}
+                      trailing={
+                        <span className="text-[10px] tabular-nums text-[#FFFFFF]/30">
+                          {prompts.filter((p) => p.folder === folder).length}
+                        </span>
+                      }
+                    />
+                  ))}
+
+                  {newFolderOpen ? (
+                    <input
+                      type="text"
+                      autoFocus
+                      value={newFolderName}
+                      onChange={(e) => setNewFolderName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") addFolder();
+                        if (e.key === "Escape") {
+                          setNewFolderName("");
+                          setNewFolderOpen(false);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (!newFolderName.trim()) setNewFolderOpen(false);
+                      }}
+                      placeholder="Nombre de carpeta..."
+                      className="mx-1 mt-1 h-8 rounded-lg border border-[#FF6200]/40 bg-white/[0.03] px-3 text-[12px] text-[#FFFFFF] placeholder-[#FFFFFF]/25 focus:outline-none select-text"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setNewFolderOpen(true)}
+                      className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-3 text-left text-[14px] text-[#FFFFFF]/40 transition-colors hover:bg-white/[0.04] hover:text-[#FFFFFF]/75"
+                    >
+                      <Icon icon="majesticons:plus" className="size-[18px] shrink-0" />
+                      <span>Nueva carpeta</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-7">
+                <button
+                  type="button"
+                  onClick={() => setRecentsOpen((o) => !o)}
+                  aria-expanded={recentsOpen}
+                  className="flex w-full cursor-pointer items-center gap-1 border-0 bg-transparent px-3 pb-1.5 text-[12px] text-[#FFFFFF]/35 transition-colors hover:text-[#FFFFFF]/60"
+                >
+                  Recientes
+                  <Icon
+                    icon="majesticons:chevron-right-line"
+                    className={`size-4 transition-transform ${recentsOpen ? "rotate-90" : ""}`}
+                  />
+                </button>
+
+                {recentsOpen && (
+                  <div className="flex flex-col gap-0.5">
+                    {filteredPrompts.length === 0 ? (
+                      <p className="px-3 py-4 text-[11px] text-[#FFFFFF]/25">
+                        No hay prompts acá todavía
+                      </p>
+                    ) : (
+                      filteredPrompts.map((item) => {
+                        const isSelected = item.id === selectedId;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => setSelectedId(item.id)}
+                            className={`group flex w-full cursor-pointer flex-col gap-0.5 rounded-lg border-0 px-3 py-2 text-left transition-colors ${
+                              isSelected ? "bg-white/[0.06]" : "bg-transparent hover:bg-white/[0.04]"
+                            }`}
+                          >
+                            <span className="flex items-center gap-2">
+                              <span
+                                className={`size-1.5 shrink-0 rounded-full ${
+                                  item.isDraft
+                                    ? "bg-[#FF6200]"
+                                    : isSelected
+                                      ? "bg-white/70"
+                                      : "bg-white/20"
+                                }`}
+                              />
+                              <span
+                                className={`truncate text-[12px] ${
+                                  isSelected ? "text-[#FFFFFF]" : "text-[#FFFFFF]/80 group-hover:text-[#FFFFFF]"
+                                }`}
+                              >
+                                {item.title || "Sin título"}
+                              </span>
+                            </span>
+                            <span className="pl-3.5 text-[10px] text-[#FFFFFF]/30">
+                              {formatRelative(item.updatedAt)}
+                              {item.isDraft ? " · borrador" : ""}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </aside>
+        )}
+
+        {/* Área principal */}
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#0E0E0E]">
+        {activeSection === "ajustes" ? (
+          <PanelShell
+            key="ajustes"
+            toolbar={
+              <>
+                <ToolbarTitle icon="majesticons:settings-cog-line" label="Ajustes" />
+                <span className="text-[11px] text-[#FFFFFF]/30">v0.1.0</span>
+              </>
+            }
+            footer={
+              <>
+                <span>Todo se guarda localmente en tu equipo</span>
+                <span>Prompty v0.1.0</span>
+              </>
+            }
+          >
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-7">
+              <div>
+                <h2 className="text-[28px] font-normal leading-tight tracking-[-0.01em] text-[#FFFFFF]">
+                  Ajustes
+                </h2>
+                <p className="mt-2 text-[12px] text-[#FFFFFF]/35">
+                  Configuración y datos de tu espacio de prompts.
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-6">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-[13px] text-[#FFFFFF]/85">Datos locales</p>
+                    <p className="mt-1 text-[11px] text-[#FFFFFF]/35">
+                      {prompts.length} prompts · {folders.length} carpetas
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrompts(INITIAL_PROMPTS);
+                      setFolders(INITIAL_FOLDERS);
+                      setWeeklyCopies(INITIAL_WEEKLY_COPIES);
+                      setSelectedId(null);
+                    }}
+                    className="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-transparent px-3 text-[12px] text-[#FFFFFF]/60 transition-colors hover:border-red-400/40 hover:text-red-400"
+                  >
+                    <Icon icon="majesticons:delete-bin-line" className="size-3.5" />
+                    Restaurar
+                  </button>
                 </div>
 
-                <textarea
-                  value={selectedPrompt.body}
-                  onChange={(e) =>
-                    updatePrompt(selectedPrompt.id, { body: e.target.value })
-                  }
-                  placeholder="Escribí o pegá tu prompt acá..."
-                  rows={16}
-                  className="w-full bg-transparent text-sm text-[#FFFFFF]/85 placeholder-[#FFFFFF]/20 leading-relaxed resize-none focus:outline-none border-0 pt-2"
-                />
-
-                <div className="text-[10px] text-[#FFFFFF]/25 pt-4 border-t border-[#FFFFFF]/[0.05] flex justify-between">
-                  <span>{selectedPrompt.body.length} caracteres</span>
-                  <span>Auto-guardado</span>
+                <div className="mt-6 grid grid-cols-3 gap-3 border-t border-white/[0.06] pt-6">
+                  <div>
+                    <p className="text-[22px] tabular-nums text-[#FFFFFF]/90">
+                      {prompts.length}
+                    </p>
+                    <p className="mt-1 text-[11px] text-[#FFFFFF]/35">Prompts</p>
+                  </div>
+                  <div>
+                    <p className="text-[22px] tabular-nums text-[#FFFFFF]/90">
+                      {folders.length}
+                    </p>
+                    <p className="mt-1 text-[11px] text-[#FFFFFF]/35">Carpetas</p>
+                  </div>
+                  <div>
+                    <p className="text-[22px] tabular-nums text-[#FFFFFF]/90">
+                      {totalCopies}
+                    </p>
+                    <p className="mt-1 text-[11px] text-[#FFFFFF]/35">Copias totales</p>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        ) : (
-          /* Dashboard Dot-Matrix minimalista */
-          <div key="dashboard" className="flex-1 overflow-y-auto px-12 py-10 flex flex-col justify-center">
-            <div className="max-w-2xl w-full mx-auto flex flex-col gap-10">
-              <div className="flex items-end justify-between gap-4 anim-slide-up">
-                <h2 className="text-xl font-normal text-[#FFFFFF]">
-                  {greeting}
-                </h2>
-                <button
-                  onClick={() => createPrompt()}
-                  className="text-xs text-[#FF6200] hover:opacity-80 transition cursor-pointer bg-transparent border-0 flex items-center gap-1.5 font-medium"
-                >
-                  <Icon icon="majesticons:plus" className="size-4" />
-                  Nuevo
-                </button>
+          </PanelShell>
+        ) : selectedPrompt ? (
+          /* Editor: panel flotante estilo lienzo de código */
+          <div key={selectedPrompt.id} className="flex min-h-0 flex-1 flex-col select-text anim-slide-up">
+            <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0D0D0D]">
+              {/* Toolbar */}
+              <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedId(null)}
+                    title="Volver"
+                    aria-label="Volver"
+                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-white/[0.10] bg-transparent text-[#FFFFFF]/60 transition-colors hover:border-white/[0.20] hover:text-[#FFFFFF]"
+                  >
+                    <Icon icon="majesticons:arrow-left-line" className="size-[16px]" />
+                  </button>
+
+                  <div className="relative">
+                    <select
+                      value={selectedPrompt.folder}
+                      onChange={(e) =>
+                        updatePrompt(selectedPrompt.id, { folder: e.target.value })
+                      }
+                      aria-label="Carpeta"
+                      className="h-8 cursor-pointer appearance-none rounded-lg border border-white/[0.10] bg-transparent pl-3 pr-8 text-[12px] text-[#FFFFFF]/85 transition-colors hover:border-white/[0.20] focus:border-[#FF6200]/60 focus:outline-none"
+                    >
+                      {folders.map((f) => (
+                        <option key={f} value={f} className="bg-[#161616] text-[#FFFFFF]">
+                          {f}
+                        </option>
+                      ))}
+                    </select>
+                    <Icon
+                      icon="majesticons:chevron-down-line"
+                      className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[#FFFFFF]/40"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updatePrompt(selectedPrompt.id, { isDraft: !selectedPrompt.isDraft })
+                    }
+                    title="Cambiar estado"
+                    className={`flex h-8 cursor-pointer items-center gap-2 rounded-lg border bg-transparent px-3 text-[12px] transition-colors ${
+                      selectedPrompt.isDraft
+                        ? "border-[#FF6200]/40 text-[#FF6200] hover:border-[#FF6200]/70"
+                        : "border-white/[0.10] text-[#FFFFFF]/60 hover:border-white/[0.20] hover:text-[#FFFFFF]/90"
+                    }`}
+                  >
+                    <span
+                      className={`size-1.5 rounded-full ${
+                        selectedPrompt.isDraft ? "bg-[#FF6200]" : "bg-[#FFFFFF]/35"
+                      }`}
+                    />
+                    {selectedPrompt.isDraft ? "Borrador" : "Guardado"}
+                  </button>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => copyPrompt(selectedPrompt)}
+                    className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border bg-transparent px-3 text-[12px] font-medium transition-colors ${
+                      copiedId === selectedPrompt.id
+                        ? "border-white/[0.20] text-[#FFFFFF]"
+                        : "border-[#FF6200]/40 text-[#FF6200] hover:border-[#FF6200]/70 hover:bg-[#FF6200]/[0.06]"
+                    }`}
+                  >
+                    <Icon
+                      icon={
+                        copiedId === selectedPrompt.id
+                          ? "majesticons:check"
+                          : "majesticons:clipboard-copy"
+                      }
+                      className="size-3.5"
+                    />
+                    {copiedId === selectedPrompt.id ? "Copiado" : "Copiar"}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPanelOpen((o) => !o)}
+                    title={panelOpen ? "Modo enfoque" : "Mostrar sidebar"}
+                    aria-label={panelOpen ? "Modo enfoque" : "Mostrar sidebar"}
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-white/[0.10] bg-transparent text-[#FFFFFF]/60 transition-colors hover:border-white/[0.20] hover:text-[#FFFFFF]"
+                  >
+                    <Icon
+                      icon={panelOpen ? "majesticons:menu-expand-left-line" : "majesticons:menu-expand-right-line"}
+                      className="size-[16px]"
+                    />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => deletePrompt(selectedPrompt.id)}
+                    title="Eliminar"
+                    aria-label="Eliminar prompt"
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-white/[0.10] bg-transparent text-[#FFFFFF]/45 transition-colors hover:border-red-400/40 hover:text-red-400"
+                  >
+                    <Icon icon="majesticons:delete-bin" className="size-[16px]" />
+                  </button>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="rounded-2xl bg-[#121212] p-6 flex flex-col justify-between gap-6 min-h-[175px] anim-slide-up anim-delay-1">
+              {/* Lienzo */}
+              <div className="flex-1 overflow-y-auto px-8 pb-10 pt-6">
+                <div className="mx-auto flex w-full max-w-3xl flex-col">
+                  <input
+                    type="text"
+                    value={selectedPrompt.title}
+                    onChange={(e) =>
+                      updatePrompt(selectedPrompt.id, { title: e.target.value })
+                    }
+                    placeholder="Título..."
+                    autoFocus
+                    className="w-full border-0 bg-transparent p-0 text-[28px] font-normal leading-tight tracking-[-0.01em] text-[#FFFFFF] caret-[#FF6200] placeholder-[#FFFFFF]/20 focus:outline-none selection:bg-[#FF6200]/30"
+                  />
+
+                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-[12px]">
+                    {selectedPrompt.tags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="group inline-flex items-center gap-1 text-[#FFFFFF]/55"
+                      >
+                        <span className="text-[#FF6200]/70">#</span>
+                        {tag}
+                        <button
+                          type="button"
+                          onClick={() => removeTag(selectedPrompt, tag)}
+                          aria-label={`Quitar etiqueta ${tag}`}
+                          className="cursor-pointer border-0 bg-transparent p-0 leading-none text-[#FFFFFF]/25 opacity-0 transition group-hover:opacity-100 hover:text-[#FF6200]"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                    <input
+                      type="text"
+                      value={tagInput}
+                      onChange={(e) => setTagInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === ",") {
+                          e.preventDefault();
+                          addTag(selectedPrompt);
+                        }
+                      }}
+                      placeholder="+ etiqueta"
+                      className="w-24 border-0 bg-transparent text-[12px] text-[#FFFFFF]/70 caret-[#FF6200] placeholder-[#FFFFFF]/25 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Cuerpo con números de línea */}
+                  <div className="mt-6 flex items-start gap-5">
+                    <div
+                      aria-hidden="true"
+                      className="w-6 shrink-0 select-none pt-0.5 text-right text-[12px] leading-[2] tracking-tight text-[#FFFFFF]/20 tabular-nums"
+                    >
+                      {Array.from(
+                        { length: Math.max(1, selectedPrompt.body.split("\n").length) },
+                        (_, i) => (
+                          <div key={i}>{i + 1}</div>
+                        )
+                      )}
+                    </div>
+
+                    <textarea
+                      value={selectedPrompt.body}
+                      onChange={(e) =>
+                        updatePrompt(selectedPrompt.id, { body: e.target.value })
+                      }
+                      placeholder="Escribí o pegá tu prompt acá..."
+                      rows={Math.max(12, selectedPrompt.body.split("\n").length)}
+                      spellCheck={false}
+                      className="min-h-[300px] flex-1 resize-none border-0 bg-transparent p-0 text-[13.5px] leading-[2] text-[#FFFFFF]/85 caret-[#FF6200] placeholder-[#FFFFFF]/20 focus:outline-none selection:bg-[#FF6200]/30"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Pie */}
+              <div className="flex items-center justify-between border-t border-white/[0.06] px-8 py-3 text-[11px] text-[#FFFFFF]/30">
+                <span className="tabular-nums">
+                  {selectedPrompt.body.trim()
+                    ? selectedPrompt.body.trim().split(/\s+/).length
+                    : 0}{" "}
+                  palabras · {selectedPrompt.body.length} caracteres
+                </span>
+                <span className="flex items-center gap-2">
+                  <span className="size-1.5 rounded-full bg-[#FF6200]/70" />
+                  Auto-guardado · {formatRelative(selectedPrompt.updatedAt)}
+                </span>
+              </div>
+            </section>
+          </div>
+        ) : activeSection === "carpetas" ? (
+          <PanelShell
+            key="carpetas"
+            toolbar={
+              <>
+                <ToolbarTitle
+                  icon="majesticons:folder-line"
+                  label="Carpetas"
+                  badge={folders.length}
+                />
+                <button
+                  type="button"
+                  onClick={() => setViewFolderOpen(true)}
+                  className={BTN_ACCENT}
+                >
+                  <Icon icon="majesticons:plus" className="size-4" />
+                  Nueva carpeta
+                </button>
+              </>
+            }
+            footer={
+              <>
+                <span>
+                  {folders.length} carpetas · {prompts.length} prompts
+                </span>
+                <span>{selectedFolder ?? "Todas las carpetas"}</span>
+              </>
+            }
+          >
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {folders.map((folder, idx) => {
+                  const count = prompts.filter((p) => p.folder === folder).length;
+                  const isActive = selectedFolder === folder;
+                  return (
+                    <button
+                      key={folder}
+                      type="button"
+                      onClick={() => {
+                        setSelectedFolder((cur) => (cur === folder ? null : folder));
+                        setSelectedId(null);
+                      }}
+                      className={`group flex cursor-pointer items-center gap-3 rounded-2xl border p-4 text-left transition-colors ${
+                        isActive
+                          ? "border-[#FF6200]/40 bg-[#FF6200]/[0.06]"
+                          : "border-white/[0.07] bg-white/[0.02] hover:border-white/[0.16]"
+                      }`}
+                    >
+                      <span
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] ${
+                          FOLDER_COLORS[idx % FOLDER_COLORS.length]
+                        }`}
+                      >
+                        <Icon icon="majesticons:folder-line" className="size-[18px]" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14px] text-[#FFFFFF]/90">
+                          {folder}
+                        </span>
+                        <span className="block text-[11px] text-[#FFFFFF]/35">
+                          {count} prompt{count === 1 ? "" : "s"}
+                        </span>
+                      </span>
+                      <span className="flex h-6 min-w-6 items-center justify-center rounded-md border border-white/[0.10] px-1.5 text-[11px] tabular-nums text-[#FFFFFF]/45">
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {viewFolderOpen ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") addFolder();
+                      if (e.key === "Escape") {
+                        setNewFolderName("");
+                        setViewFolderOpen(false);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (!newFolderName.trim()) setViewFolderOpen(false);
+                    }}
+                    placeholder="Nombre de carpeta..."
+                    className="min-h-[70px] rounded-2xl border border-[#FF6200]/40 bg-white/[0.03] px-4 text-[13px] text-[#FFFFFF] placeholder-[#FFFFFF]/25 focus:outline-none select-text"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setViewFolderOpen(true)}
+                    className="flex min-h-[70px] cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-white/[0.12] bg-transparent text-[13px] text-[#FFFFFF]/40 transition-colors hover:border-white/[0.25] hover:text-[#FFFFFF]/75"
+                  >
+                    <Icon icon="majesticons:plus" className="size-4" />
+                    Nueva carpeta
+                  </button>
+                )}
+              </div>
+
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <p className="text-[12px] text-[#FFFFFF]/35">
+                    {selectedFolder ? `Prompts en ${selectedFolder}` : "Todos los prompts"}
+                  </p>
+                  <span className="flex h-6 min-w-6 items-center justify-center rounded-md border border-white/[0.10] px-1.5 text-[11px] tabular-nums text-[#FFFFFF]/45">
+                    {filteredPrompts.length}
+                  </span>
+                </div>
+
+                {filteredPrompts.length === 0 ? (
+                  <p className="rounded-2xl border border-white/[0.06] px-6 py-10 text-center text-[12px] text-[#FFFFFF]/30">
+                    No hay prompts en esta carpeta todavía.
+                  </p>
+                ) : (
+                  <div className="flex flex-col">
+                    {filteredPrompts.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setSelectedId(item.id)}
+                        className="group flex w-full cursor-pointer items-center gap-3 border-0 border-b border-white/[0.05] bg-transparent px-1 py-3.5 text-left transition-colors hover:bg-white/[0.02]"
+                      >
+                        <span
+                          className={`size-1.5 shrink-0 rounded-full ${
+                            item.isDraft ? "bg-[#FF6200]" : "bg-white/20"
+                          }`}
+                        />
+                        <span className="min-w-0 flex-1 truncate text-[14px] text-[#FFFFFF]/85 group-hover:text-[#FFFFFF]">
+                          {item.title || "Sin título"}
+                        </span>
+                        <span className="hidden shrink-0 text-[11px] text-[#FFFFFF]/30 sm:block">
+                          {formatRelative(item.updatedAt)}
+                        </span>
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] text-[#FFFFFF]/40 opacity-0 transition group-hover:opacity-100">
+                          <Icon icon="majesticons:arrow-right-line" className="size-3.5" />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </PanelShell>
+        ) : activeSection === "borrador" ? (
+          <PanelShell
+            key="borrador"
+            toolbar={
+              <>
+                <ToolbarTitle
+                  icon="majesticons:paper-fold-line"
+                  label="Borradores"
+                  badge={filteredPrompts.length}
+                />
+                <button
+                  type="button"
+                  onClick={() => createPrompt(true)}
+                  className={BTN_ACCENT}
+                >
+                  <Icon icon="majesticons:plus" className="size-4" />
+                  Nuevo borrador
+                </button>
+              </>
+            }
+            footer={
+              <>
+                <span>
+                  {filteredPrompts.length} borrador{filteredPrompts.length === 1 ? "" : "es"}
+                </span>
+                <span className="flex items-center gap-2">
+                  <span className="size-1.5 rounded-full bg-[#FF6200]/70" />
+                  Auto-guardado local
+                </span>
+              </>
+            }
+          >
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+              {filteredPrompts.length === 0 ? (
+                <div className="flex flex-col items-center gap-4 rounded-2xl border border-dashed border-white/[0.10] px-6 py-16 text-center">
+                  <span className="flex size-11 items-center justify-center rounded-xl border border-white/[0.08] text-[#FFFFFF]/40">
+                    <Icon icon="majesticons:paper-fold-line" className="size-5" />
+                  </span>
+                  <div>
+                    <p className="text-[15px] text-[#FFFFFF]/80">No hay borradores</p>
+                    <p className="mt-1 text-[12px] text-[#FFFFFF]/35">
+                      Los prompts sin terminar aparecen acá.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => createPrompt(true)}
+                    className={BTN_ACCENT}
+                  >
+                    <Icon icon="majesticons:plus" className="size-4" />
+                    Nuevo borrador
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-col">
+                  {filteredPrompts.map((item) => (
+                    <div
+                      key={item.id}
+                      className="group flex items-center gap-3 border-b border-white/[0.05] py-4"
+                    >
+                      <span className="size-1.5 shrink-0 rounded-full bg-[#FF6200]" />
+                      <button
+                        type="button"
+                        onClick={() => setSelectedId(item.id)}
+                        className="min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left"
+                      >
+                        <span className="block truncate text-[15px] text-[#FFFFFF]/90 transition-colors group-hover:text-[#FFFFFF]">
+                          {item.title || "Sin título"}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] text-[#FFFFFF]/35">
+                          {item.folder} · {formatRelative(item.updatedAt)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void copyPrompt(item)}
+                        title="Copiar"
+                        aria-label={`Copiar ${item.title || "prompt"}`}
+                        className={BTN_ICON}
+                      >
+                        <Icon
+                          icon={
+                            copiedId === item.id
+                              ? "majesticons:check"
+                              : "majesticons:clipboard-copy"
+                          }
+                          className="size-4"
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedId(item.id)}
+                        title="Abrir"
+                        aria-label="Abrir"
+                        className={BTN_ICON}
+                      >
+                        <Icon icon="majesticons:arrow-right-line" className="size-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </PanelShell>
+        ) : (
+          <PanelShell
+            key="inicio"
+            toolbar={
+              <>
+                <ToolbarTitle icon="majesticons:home-line" label="Inicio" />
+                <button
+                  type="button"
+                  onClick={() => createPrompt()}
+                  className={BTN_ACCENT}
+                >
+                  <Icon icon="majesticons:plus" className="size-4" />
+                  Nuevo prompt
+                </button>
+              </>
+            }
+            footer={
+              <>
+                <span>
+                  {prompts.length} prompts · {folders.length} carpetas
+                </span>
+                <span className="tabular-nums">
+                  {totalCopies} copias esta semana
+                </span>
+              </>
+            }
+          >
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+              <div>
+                <h2 className="text-[28px] font-normal leading-tight tracking-[-0.01em] text-[#FFFFFF]">
+                  {greeting}
+                </h2>
+                <p className="mt-2 text-[12px] capitalize text-[#FFFFFF]/35">
+                  {new Date().toLocaleDateString("es-AR", {
+                    weekday: "long",
+                    day: "numeric",
+                    month: "long",
+                  })}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="flex min-h-[165px] flex-col justify-between gap-6 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-6 anim-slide-up anim-delay-1">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-[#FFFFFF]/45">Prompts</span>
+                    <span className="text-[12px] text-[#FFFFFF]/45">Prompts</span>
                     <span className="text-[10px] text-[#FF6200]/80">
                       {draftsCount} borrador{draftsCount === 1 ? "" : "es"}
                     </span>
@@ -672,12 +1378,13 @@ function App() {
                   <DotNumber value={prompts.length} dotSize={6} gap={3} />
                 </div>
 
-                <div className="rounded-2xl bg-[#121212] p-6 flex flex-col justify-between gap-5 min-h-[175px] anim-slide-up anim-delay-2">
+                <div className="flex min-h-[165px] flex-col justify-between gap-5 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-6 anim-slide-up anim-delay-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-[#FFFFFF]/45">Carpetas</span>
+                    <span className="text-[12px] text-[#FFFFFF]/45">Carpetas</span>
                     <button
+                      type="button"
                       onClick={() => handleSectionChange("carpetas")}
-                      className="text-[10px] text-[#FFFFFF]/35 hover:text-[#FF6200] bg-transparent border-0 cursor-pointer transition"
+                      className="cursor-pointer border-0 bg-transparent text-[10px] text-[#FFFFFF]/35 transition hover:text-[#FF6200]"
                     >
                       Ver →
                     </button>
@@ -685,9 +1392,9 @@ function App() {
                   <DotFolderBars items={folderCounts} maxCols={11} />
                 </div>
 
-                <div className="md:col-span-2 rounded-2xl bg-[#121212] p-6 flex flex-col gap-6 anim-slide-up anim-delay-3">
+                <div className="flex flex-col gap-6 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-6 md:col-span-2 anim-slide-up anim-delay-3">
                   <div className="flex items-center justify-between gap-4">
-                    <span className="text-[11px] text-[#FFFFFF]/45">
+                    <span className="text-[12px] text-[#FFFFFF]/45">
                       Copias esta semana
                     </span>
                     <DotNumber value={totalCopies} dotSize={4} gap={2} accentLast />
@@ -704,9 +1411,10 @@ function App() {
                 </div>
               </div>
             </div>
-          </div>
+          </PanelShell>
         )}
-      </main>
+        </main>
+      </div>
     </div>
   );
 }
