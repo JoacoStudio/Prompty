@@ -22,6 +22,7 @@
 
 - **Local y privado.** Todo se guarda en tu equipo y funciona sin conexión: sin cuentas, sin nube y sin telemetría.
 - **Editor pensado para prompts.** Panel oscuro a pantalla completa, título grande, etiquetas con `#`, numeración de líneas y modo enfoque para concentrarte.
+- **Variables editables.** Escribí `{{variable}}` en el cuerpo y completá sus valores en el editor; al copiar, el prompt sale resuelto. Si pegás un prompt generado por una IA con `[TEMA]`, `<tono>` o `{tema}`, Prompty los detecta y te ofrece convertirlos a su formato.
 - **Organización simple.** Carpetas con color y contador, búsqueda al instante, borradores, recientes y un panel de inicio con métricas en dot-matrix.
 - **Copiar en un clic.** Copiá cualquier prompt al portapapeles y llevá un registro semanal de copias.
 - **Se siente nativa.** Ventana propia sin bordes con barra de arrastre, semáforo, historial atrás/adelante, redimensionado y pantalla completa.
@@ -75,15 +76,20 @@ sudo dnf install ./prompty-2.2.0-1.x86_64.rpm
     <td width="50%"><img src="docs/screenshots/editor-enfoque.png" alt="Modo enfoque sin sidebar" /><br /><sub><b>Modo enfoque</b> — ocultá la barra lateral y quedate solo con el texto.</sub></td>
     <td width="50%"><img src="docs/screenshots/ajustes.png" alt="Vista de Ajustes" /><br /><sub><b>Ajustes</b> — datos locales, métricas y restauración del espacio.</sub></td>
   </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/variables.png" alt="Variables en el editor de Prompty" /><br /><sub><b>Variables</b> — completá cada <code>{{variable}}</code>, mirá la vista previa y copiá el prompt resuelto.</sub></td>
+  </tr>
 </table>
 
 ## 🧩 Cómo se usa
 
 1. **Creá un prompt** con `Nuevo prompt` y escribí un título claro.
 2. **Etiquetá** con `#` (Enter o coma para agregar) y elegí una **carpeta** desde la barra del editor.
-3. **Guardá o dejalo como borrador** con el chip de estado; el autoguardado es inmediato y local.
-4. **Copialo** con el botón `Copiar` y pegalo donde lo necesites.
-5. **Encontralo** desde el buscador, la sección `Recientes` o `Carpetas`.
+3. **Sumá variables** con `{{variable}}` dentro del cuerpo. El panel de variables aparece solo y podés completar cada valor, ver la vista previa o copiar la plantilla sin resolver.
+4. **Pegá prompts de una IA**: si traen `[TEMA]`, `<tono>`, `{audiencia}` o `[INSERT TOPIC HERE]`, Prompty te muestra el antes/después y los convierte con un clic. También podés ejecutar la detección manual desde el botón de destellos.
+5. **Copiá** con el botón `Copiar`: se copia el prompt con las variables aplicadas. Si falta completar alguna, el editor te lleva al campo pendiente. En los borradores, copiar un prompt con variables sin completar abre el editor para terminarlo.
+6. **Guardá o dejalo como borrador** con el chip de estado; el autoguardado es inmediato y local.
+7. **Encontralo** desde el buscador, la sección `Recientes` o `Carpetas`.
 
 ## 🛠️ Desarrollo
 
@@ -101,6 +107,7 @@ npm run tauri dev      # app de escritorio en modo desarrollo
 
 npm run dev            # solo la interfaz web en http://localhost:1420
 npm run build          # chequeo de tipos + build de producción
+npm test               # pruebas unitarias (Vitest)
 npm run tauri build    # genera los instaladores para tu sistema
 ```
 
@@ -111,9 +118,15 @@ npm run tauri build    # genera los instaladores para tu sistema
 ├── src/
 │   ├── App.tsx                 # UI, estado y lógica de la app
 │   ├── App.css                 # Tailwind v4, fuentes y animaciones
+│   ├── lib/
+│   │   ├── variables.ts        # Variables {{...}}, detección y render
+│   │   └── variables.test.ts   # Pruebas (Vitest)
 │   └── components/
 │       ├── AppIcon.tsx         # Iconos Majesticons empaquetados (offline)
-│       └── DotMatrix.tsx       # Widgets dot-matrix del inicio
+│       ├── DotMatrix.tsx       # Widgets dot-matrix del inicio
+│       ├── VariablesPanel.tsx  # Campos de variables + vista previa
+│       ├── ConvertVariablesDialog.tsx
+│       └── TemplatePreview.tsx
 ├── src-tauri/                  # Backend y configuración de Tauri 2
 ├── docs/screenshots/           # Capturas usadas en este README
 └── .github/workflows/release.yml

@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent as ReactClipboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
 import { Icon } from "./components/AppIcon";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -6,6 +14,17 @@ import {
   DotNumber,
   DotWeeklyChart,
 } from "./components/DotMatrix";
+import { VariablesPanel } from "./components/VariablesPanel";
+import { ConvertVariablesDialog } from "./components/ConvertVariablesDialog";
+import { TemplatePreview } from "./components/TemplatePreview";
+import {
+  detectPlaceholders,
+  extractVariables,
+  missingVariables as findMissingVariables,
+  renderPrompt,
+  type DetectionResult,
+  type VariableValues,
+} from "./lib/variables";
 import "./App.css";
 
 type Section = "inicio" | "carpetas" | "borrador" | "ajustes";
@@ -18,7 +37,11 @@ interface PromptItem {
   tags: string[];
   isDraft: boolean;
   updatedAt: number;
+  /** Valores cargados para las variables {{...}} del cuerpo. */
+  variableValues?: VariableValues;
 }
+
+const APP_VERSION = "2.3.0";
 
 const WEEK_LABELS = ["L", "M", "M", "J", "V", "S", "D"];
 
@@ -310,6 +333,14 @@ function App() {
   const [newFolderName, setNewFolderName] = useState("");
   const [tagInput, setTagInput] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState(false);
+  const [detectDialog, setDetectDialog] = useState<{
+    detection: DetectionResult;
+    source: "paste" | "manual";
+  } | null>(null);
+  const pendingPasteRef = useRef<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [greeting] = useState(
     () => GREETINGS[Math.floor(Math.random() * GREETINGS.length)]
   );
@@ -330,6 +361,35 @@ function App() {
     () => prompts.find((p) => p.id === selectedId) ?? null,
     [prompts, selectedId]
   );
+
+  const selectedBody = selectedPrompt?.body ?? "";
+  const selectedVarValues = selectedPrompt?.variableValues;
+  const selectedVariables = useMemo(() => extractVariables(selectedBody), [selectedBody]);
+  const selectedMissing = useMemo(
+    () => findMissingVariables(selectedBody, selectedVarValues),
+    [selectedBody, selectedVarValues]
+  );
+  const selectedPreview = useMemo(
+    () => renderPrompt(selectedBody, selectedVarValues),
+    [selectedBody, selectedVarValues]
+  );
+
+  useEffect(() => {
+    setPreviewMode(false);
+  }, [selectedId]);
+
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    },
+    []
+  );
+
+  function showToast(message: string) {
+    setToast(message);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
+  }
 
   const activeLabel =
     activeSection === "ajustes"
@@ -418,17 +478,141 @@ function App() {
     setViewFolderOpen(false);
   }
 
-  async function copyPrompt(item: PromptItem) {
-    if (!item.body) return;
+  function setVariableValue(prompt: PromptItem, name: string, value: string) {
+    updatePrompt(prompt.id, {
+      variableValues: { ...(prompt.variableValues ?? {}), [name]: value },
+    });
+  }
+
+  async function writeToClipboard(text: string): Promise<boolean> {
     try {
-      await navigator.clipboard.writeText(item.body);
+      await navigator.clipboard.writeText(text);
+      return true;
     } catch {
-      // Fallback ignored in restricted environments
+      return false;
     }
+  }
+
+  type CopyResult = "copied" | "missing" | "empty";
+
+  async function copyPrompt(item: PromptItem): Promise<CopyResult> {
+    if (!item.body.trim()) return "empty";
+    if (findMissingVariables(item.body, item.variableValues).length > 0) return "missing";
+
+    await writeToClipboard(renderPrompt(item.body, item.variableValues));
     const todayIdx = (new Date().getDay() + 6) % 7;
     setWeeklyCopies((prev) => prev.map((v, i) => (i === todayIdx ? v + 1 : v)));
     setCopiedId(item.id);
     setTimeout(() => setCopiedId((cur) => (cur === item.id ? null : cur)), 1600);
+    return "copied";
+  }
+
+  async function copyTemplate(prompt: PromptItem) {
+    const ok = await writeToClipboard(prompt.body);
+    showToast(ok ? "Plantilla copiada" : "No se pudo copiar la plantilla");
+  }
+
+  function focusVariable(name?: string) {
+    if (!name) return;
+    window.setTimeout(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        `[data-var-input="${name}"]`
+      );
+      if (!input) return;
+      input.focus();
+      input.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 60);
+  }
+
+  async function handleEditorCopy() {
+    if (!selectedPrompt) return;
+    const result = await copyPrompt(selectedPrompt);
+    if (result === "empty") {
+      showToast("Escribí algo para copiar");
+      return;
+    }
+    if (result === "missing") {
+      const firstMissing = selectedMissing[0];
+      setPreviewMode(false);
+      showToast("Completá las variables para copiar");
+      focusVariable(firstMissing);
+    }
+  }
+
+  async function handleListCopy(item: PromptItem) {
+    const result = await copyPrompt(item);
+    if (result === "empty") {
+      showToast("Este prompt está vacío");
+      return;
+    }
+    if (result === "missing") {
+      const firstMissing = findMissingVariables(item.body, item.variableValues)[0];
+      setPreviewMode(false);
+      setSelectedId(item.id);
+      showToast("Completá las variables para copiar");
+      focusVariable(firstMissing);
+    }
+  }
+
+  function runDetection() {
+    if (!selectedPrompt) return;
+    const detection = detectPlaceholders(selectedPrompt.body);
+    if (detection.candidates.length === 0) {
+      showToast(
+        selectedVariables.length > 0
+          ? "Las variables ya están en formato Prompty"
+          : "No se detectaron variables en el texto"
+      );
+      return;
+    }
+    pendingPasteRef.current = null;
+    setDetectDialog({ detection, source: "manual" });
+  }
+
+  function confirmDetection() {
+    if (!selectedPrompt || !detectDialog) return;
+    const { detection, source } = detectDialog;
+    pendingPasteRef.current = null;
+    setDetectDialog(null);
+    updatePrompt(selectedPrompt.id, { body: detection.converted });
+    setPreviewMode(false);
+    const count = detection.uniqueCount;
+    if (source === "paste") {
+      showToast(
+        `${count} variable${count === 1 ? "" : "s"} detectada${count === 1 ? "" : "s"} y convertida${count === 1 ? "" : "s"} a {{variable}}`
+      );
+    } else {
+      showToast(
+        `${count} variable${count === 1 ? "" : "s"} convertida${count === 1 ? "" : "s"}`
+      );
+    }
+  }
+
+  function cancelDetection() {
+    const dialog = detectDialog;
+    const rawPaste = pendingPasteRef.current;
+    pendingPasteRef.current = null;
+    setDetectDialog(null);
+    if (dialog?.source === "paste" && rawPaste !== null && selectedPrompt) {
+      updatePrompt(selectedPrompt.id, { body: rawPaste });
+    }
+  }
+
+  function handleBodyPaste(e: ReactClipboardEvent<HTMLTextAreaElement>) {
+    if (!selectedPrompt) return;
+    const text = e.clipboardData.getData("text/plain");
+    if (!text) return;
+
+    const el = e.currentTarget;
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? el.value.length;
+    const nextBody = el.value.slice(0, start) + text + el.value.slice(end);
+    const detection = detectPlaceholders(nextBody);
+    if (detection.candidates.length === 0) return;
+
+    e.preventDefault();
+    pendingPasteRef.current = nextBody;
+    setDetectDialog({ detection, source: "paste" });
   }
 
   useEffect(() => {
@@ -816,13 +1000,13 @@ function App() {
             toolbar={
               <>
                 <ToolbarTitle icon="majesticons:settings-cog-line" label="Ajustes" />
-                <span className="text-[11px] text-[#FFFFFF]/30">v0.1.0</span>
+                <span className="text-[11px] text-[#FFFFFF]/30">v{APP_VERSION}</span>
               </>
             }
             footer={
               <>
                 <span>Todo se guarda localmente en tu equipo</span>
-                <span>Prompty v0.1.0</span>
+                <span>Prompty v{APP_VERSION}</span>
               </>
             }
           >
@@ -879,6 +1063,25 @@ function App() {
                     <p className="mt-1 text-[11px] text-[#FFFFFF]/35">Copias totales</p>
                   </div>
                 </div>
+
+                <div className="mt-6 flex items-start gap-3 border-t border-white/[0.06] pt-6">
+                  <Icon
+                    icon="majesticons:sparkles-line"
+                    className="mt-0.5 size-4 shrink-0 text-[#FF6200]"
+                  />
+                  <div>
+                    <p className="text-[12px] text-[#FFFFFF]/75">Variables en prompts</p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[#FFFFFF]/35">
+                      Escribí{" "}
+                      <span className="text-[#FF6200]/80">{"{{variable}}"}</span> en el
+                      cuerpo y completá su valor en el editor. Al pegar un prompt con{" "}
+                      <span className="text-[#FFFFFF]/55">[TEMA]</span>,{" "}
+                      <span className="text-[#FFFFFF]/55">&lt;tono&gt;</span> o{" "}
+                      <span className="text-[#FFFFFF]/55">{"{tema}"}</span>, Prompty te
+                      ofrece convertirlos automáticamente al formato de variables.
+                    </p>
+                  </div>
+                </div>
               </div>
             </div>
           </PanelShell>
@@ -908,7 +1111,10 @@ function App() {
                       aria-label="Carpeta"
                       className="h-8 cursor-pointer appearance-none rounded-lg border border-white/[0.10] bg-transparent pl-3 pr-8 text-[12px] text-[#FFFFFF]/85 transition-colors hover:border-white/[0.20] focus:border-[#FF6200]/60 focus:outline-none"
                     >
-                      {folders.map((f) => (
+                      {(folders.includes(selectedPrompt.folder)
+                        ? folders
+                        : [selectedPrompt.folder, ...folders]
+                      ).map((f) => (
                         <option key={f} value={f} className="bg-[#161616] text-[#FFFFFF]">
                           {f}
                         </option>
@@ -944,7 +1150,22 @@ function App() {
                 <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => copyPrompt(selectedPrompt)}
+                    onClick={runDetection}
+                    title="Detectar variables ([TEMA], <tono>, {tema}...)"
+                    aria-label="Detectar variables en el texto"
+                    className={BTN_ICON}
+                  >
+                    <Icon icon="majesticons:sparkles-line" className="size-[16px]" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleEditorCopy()}
+                    title={
+                      selectedVariables.length > 0 && selectedMissing.length > 0
+                        ? "Completá las variables para copiar"
+                        : "Copiar prompt con variables aplicadas"
+                    }
                     className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border bg-transparent px-3 text-[12px] font-medium transition-colors ${
                       copiedId === selectedPrompt.id
                         ? "border-white/[0.20] text-[#FFFFFF]"
@@ -1034,6 +1255,19 @@ function App() {
                     />
                   </div>
 
+                  {selectedVariables.length > 0 && (
+                    <VariablesPanel
+                      variables={selectedVariables}
+                      values={selectedPrompt.variableValues}
+                      preview={previewMode}
+                      onTogglePreview={setPreviewMode}
+                      onChange={(name, value) =>
+                        setVariableValue(selectedPrompt, name, value)
+                      }
+                      onCopyTemplate={() => void copyTemplate(selectedPrompt)}
+                    />
+                  )}
+
                   {/* Cuerpo con números de línea */}
                   <div className="mt-6 flex items-start gap-5">
                     <div
@@ -1041,34 +1275,73 @@ function App() {
                       className="w-6 shrink-0 select-none pt-0.5 text-right text-[12px] leading-[2] tracking-tight text-[#FFFFFF]/20 tabular-nums"
                     >
                       {Array.from(
-                        { length: Math.max(1, selectedPrompt.body.split("\n").length) },
+                        {
+                          length: Math.max(
+                            1,
+                            (previewMode && selectedVariables.length > 0
+                              ? selectedPreview
+                              : selectedPrompt.body
+                            ).split("\n").length
+                          ),
+                        },
                         (_, i) => (
                           <div key={i}>{i + 1}</div>
                         )
                       )}
                     </div>
 
-                    <textarea
-                      value={selectedPrompt.body}
-                      onChange={(e) =>
-                        updatePrompt(selectedPrompt.id, { body: e.target.value })
-                      }
-                      placeholder="Escribí o pegá tu prompt acá..."
-                      rows={Math.max(12, selectedPrompt.body.split("\n").length)}
-                      spellCheck={false}
-                      className="min-h-[300px] flex-1 resize-none border-0 bg-transparent p-0 text-[13.5px] leading-[2] text-[#FFFFFF]/85 caret-[#FF6200] placeholder-[#FFFFFF]/20 focus:outline-none selection:bg-[#FF6200]/30"
-                    />
+                    {previewMode && selectedVariables.length > 0 ? (
+                      <div
+                        aria-label="Vista previa del prompt"
+                        className="min-h-[300px] min-w-0 flex-1 select-text"
+                      >
+                        <TemplatePreview
+                          body={selectedPrompt.body}
+                          values={selectedPrompt.variableValues}
+                          className="text-[13.5px] leading-[2] text-[#FFFFFF]/85"
+                        />
+                      </div>
+                    ) : (
+                      <textarea
+                        value={selectedPrompt.body}
+                        onChange={(e) =>
+                          updatePrompt(selectedPrompt.id, { body: e.target.value })
+                        }
+                        onPaste={handleBodyPaste}
+                        placeholder="Escribí o pegá tu prompt acá... Usá {{variable}} para crear variables editables."
+                        rows={Math.max(12, selectedPrompt.body.split("\n").length)}
+                        spellCheck={false}
+                        className="min-h-[300px] flex-1 resize-none border-0 bg-transparent p-0 text-[13.5px] leading-[2] text-[#FFFFFF]/85 caret-[#FF6200] placeholder-[#FFFFFF]/20 focus:outline-none selection:bg-[#FF6200]/30"
+                      />
+                    )}
                   </div>
                 </div>
               </div>
 
               {/* Pie */}
               <div className="flex items-center justify-between border-t border-white/[0.06] px-8 py-3 text-[11px] text-[#FFFFFF]/30">
-                <span className="tabular-nums">
-                  {selectedPrompt.body.trim()
-                    ? selectedPrompt.body.trim().split(/\s+/).length
-                    : 0}{" "}
-                  palabras · {selectedPrompt.body.length} caracteres
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2 tabular-nums">
+                  <span>
+                    {selectedPrompt.body.trim()
+                      ? selectedPrompt.body.trim().split(/\s+/).length
+                      : 0}{" "}
+                    palabras · {selectedPrompt.body.length} caracteres
+                  </span>
+                  {selectedVariables.length > 0 && (
+                    <span
+                      className={
+                        selectedMissing.length > 0
+                          ? "text-[#FF6200]/75"
+                          : "text-[#4ADE80]/65"
+                      }
+                    >
+                      · {selectedVariables.length} variable
+                      {selectedVariables.length === 1 ? "" : "s"}
+                      {selectedMissing.length > 0
+                        ? ` · ${selectedMissing.length} sin completar`
+                        : " · completas"}
+                    </span>
+                  )}
                 </span>
                 <span className="flex items-center gap-2">
                   <span className="size-1.5 rounded-full bg-[#FF6200]/70" />
@@ -1297,7 +1570,7 @@ function App() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void copyPrompt(item)}
+                        onClick={() => void handleListCopy(item)}
                         title="Copiar"
                         aria-label={`Copiar ${item.title || "prompt"}`}
                         className={BTN_ICON}
@@ -1415,6 +1688,25 @@ function App() {
         )}
         </main>
       </div>
+
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="anim-slide-up pointer-events-none fixed bottom-6 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-lg border border-white/[0.12] bg-[#1A1A1A] px-4 py-2 text-[12px] text-[#FFFFFF]/85 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.9)]"
+        >
+          <span className="size-1.5 shrink-0 rounded-full bg-[#FF6200]" />
+          {toast}
+        </div>
+      )}
+
+      {detectDialog && (
+        <ConvertVariablesDialog
+          detection={detectDialog.detection}
+          onCancel={cancelDetection}
+          onConfirm={confirmDetection}
+        />
+      )}
     </div>
   );
 }
