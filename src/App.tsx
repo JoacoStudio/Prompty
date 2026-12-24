@@ -14,7 +14,7 @@ import {
   DotNumber,
   DotWeeklyChart,
 } from "./components/DotMatrix";
-import { VariablesPanel } from "./components/VariablesPanel";
+import { VariablesBar } from "./components/VariablesBar";
 import { ConvertVariablesDialog } from "./components/ConvertVariablesDialog";
 import { TemplatePreview } from "./components/TemplatePreview";
 import {
@@ -41,7 +41,7 @@ interface PromptItem {
   variableValues?: VariableValues;
 }
 
-const APP_VERSION = "2.3.0";
+const APP_VERSION = "2.3.1";
 
 const WEEK_LABELS = ["L", "M", "M", "J", "V", "S", "D"];
 
@@ -334,6 +334,9 @@ function App() {
   const [tagInput, setTagInput] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState(false);
+  const [activeVar, setActiveVar] = useState<string | null>(null);
+  const [varFocusTick, setVarFocusTick] = useState(0);
+  const pendingFocusRef = useRef<string | null>(null);
   const [detectDialog, setDetectDialog] = useState<{
     detection: DetectionResult;
     source: "paste" | "manual";
@@ -374,9 +377,32 @@ function App() {
     [selectedBody, selectedVarValues]
   );
 
+  const activeVariableName = useMemo(() => {
+    if (selectedVariables.length === 0) return null;
+    if (activeVar && selectedVariables.some((v) => v.name === activeVar)) {
+      return activeVar;
+    }
+    return selectedMissing[0] ?? null;
+  }, [activeVar, selectedVariables, selectedMissing]);
+
   useEffect(() => {
     setPreviewMode(false);
+    setActiveVar(null);
   }, [selectedId]);
+
+  // Cuando se copia desde la lista y faltan variables, esperamos a que el
+  // prompt quede montado para enfocar su primera variable pendiente.
+  useEffect(() => {
+    const name = pendingFocusRef.current;
+    if (!name || !selectedPrompt) return;
+    if (!extractVariables(selectedPrompt.body).some((v) => v.name === name)) {
+      pendingFocusRef.current = null;
+      return;
+    }
+    pendingFocusRef.current = null;
+    setActiveVar(name);
+    setVarFocusTick((t) => t + 1);
+  }, [selectedId, selectedPrompt]);
 
   useEffect(
     () => () => {
@@ -514,14 +540,14 @@ function App() {
 
   function focusVariable(name?: string) {
     if (!name) return;
-    window.setTimeout(() => {
-      const input = document.querySelector<HTMLInputElement>(
-        `[data-var-input="${name}"]`
-      );
-      if (!input) return;
-      input.focus();
-      input.scrollIntoView({ block: "center", behavior: "smooth" });
-    }, 60);
+    setPreviewMode(false);
+    setActiveVar(name);
+    setVarFocusTick((t) => t + 1);
+  }
+
+  function activateVariable(name: string) {
+    setActiveVar(name);
+    setVarFocusTick((t) => t + 1);
   }
 
   async function handleEditorCopy() {
@@ -532,11 +558,13 @@ function App() {
       return;
     }
     if (result === "missing") {
-      const firstMissing = selectedMissing[0];
-      setPreviewMode(false);
       showToast("Completá las variables para copiar");
-      focusVariable(firstMissing);
+      focusVariable(selectedMissing[0]);
+      return;
     }
+    setActiveVar(null);
+    setVarFocusTick((t) => t + 1);
+    showToast("Prompt copiado al portapapeles");
   }
 
   async function handleListCopy(item: PromptItem) {
@@ -548,9 +576,13 @@ function App() {
     if (result === "missing") {
       const firstMissing = findMissingVariables(item.body, item.variableValues)[0];
       setPreviewMode(false);
-      setSelectedId(item.id);
       showToast("Completá las variables para copiar");
-      focusVariable(firstMissing);
+      if (selectedId === item.id) {
+        focusVariable(firstMissing);
+      } else {
+        pendingFocusRef.current = firstMissing ?? null;
+        setSelectedId(item.id);
+      }
     }
   }
 
@@ -1255,19 +1287,6 @@ function App() {
                     />
                   </div>
 
-                  {selectedVariables.length > 0 && (
-                    <VariablesPanel
-                      variables={selectedVariables}
-                      values={selectedPrompt.variableValues}
-                      preview={previewMode}
-                      onTogglePreview={setPreviewMode}
-                      onChange={(name, value) =>
-                        setVariableValue(selectedPrompt, name, value)
-                      }
-                      onCopyTemplate={() => void copyTemplate(selectedPrompt)}
-                    />
-                  )}
-
                   {/* Cuerpo con números de línea */}
                   <div className="mt-6 flex items-start gap-5">
                     <div
@@ -1317,6 +1336,24 @@ function App() {
                   </div>
                 </div>
               </div>
+
+              {selectedVariables.length > 0 && (
+                <VariablesBar
+                  variables={selectedVariables}
+                  values={selectedPrompt.variableValues}
+                  activeName={activeVariableName}
+                  focusTick={varFocusTick}
+                  preview={previewMode}
+                  copied={copiedId === selectedPrompt.id}
+                  onChange={(name, value) =>
+                    setVariableValue(selectedPrompt, name, value)
+                  }
+                  onActivate={activateVariable}
+                  onCopy={() => void handleEditorCopy()}
+                  onCopyTemplate={() => void copyTemplate(selectedPrompt)}
+                  onTogglePreview={setPreviewMode}
+                />
+              )}
 
               {/* Pie */}
               <div className="flex items-center justify-between border-t border-white/[0.06] px-8 py-3 text-[11px] text-[#FFFFFF]/30">
@@ -1693,7 +1730,7 @@ function App() {
         <div
           role="status"
           aria-live="polite"
-          className="anim-slide-up pointer-events-none fixed bottom-6 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-lg border border-white/[0.12] bg-[#1A1A1A] px-4 py-2 text-[12px] text-[#FFFFFF]/85 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.9)]"
+          className="anim-slide-up pointer-events-none fixed bottom-28 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-lg border border-white/[0.12] bg-[#1A1A1A] px-4 py-2 text-[12px] text-[#FFFFFF]/85 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.9)]"
         >
           <span className="size-1.5 shrink-0 rounded-full bg-[#FF6200]" />
           {toast}

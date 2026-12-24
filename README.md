@@ -22,7 +22,7 @@
 
 - **Local y privado.** Todo se guarda en tu equipo y funciona sin conexión: sin cuentas, sin nube y sin telemetría.
 - **Editor pensado para prompts.** Panel oscuro a pantalla completa, título grande, etiquetas con `#`, numeración de líneas y modo enfoque para concentrarte.
-- **Variables editables.** Escribí `{{variable}}` en el cuerpo y completá sus valores en el editor; al copiar, el prompt sale resuelto. Si pegás un prompt generado por una IA con `[TEMA]`, `<tono>` o `{tema}`, Prompty los detecta y te ofrece convertirlos a su formato.
+- **Variables editables.** Escribí `{{variable}}` en el cuerpo y completá sus valores en la barra inferior, una variable por vez: `Enter` o `Tab` pasa a la siguiente y, al completar la última, `Enter` copia el prompt resuelto. Si pegás un prompt generado por una IA con `[TEMA]`, `<tono>` o `{tema}`, Prompty los detecta y te ofrece convertirlos a su formato.
 - **Organización simple.** Carpetas con color y contador, búsqueda al instante, borradores, recientes y un panel de inicio con métricas en dot-matrix.
 - **Copiar en un clic.** Copiá cualquier prompt al portapapeles y llevá un registro semanal de copias.
 - **Se siente nativa.** Ventana propia sin bordes con barra de arrastre, semáforo, historial atrás/adelante, redimensionado y pantalla completa.
@@ -77,7 +77,7 @@ sudo dnf install ./prompty-2.2.0-1.x86_64.rpm
     <td width="50%"><img src="docs/screenshots/ajustes.png" alt="Vista de Ajustes" /><br /><sub><b>Ajustes</b> — datos locales, métricas y restauración del espacio.</sub></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/screenshots/variables.png" alt="Variables en el editor de Prompty" /><br /><sub><b>Variables</b> — completá cada <code>{{variable}}</code>, mirá la vista previa y copiá el prompt resuelto.</sub></td>
+    <td colspan="2"><img src="docs/screenshots/variables.png" alt="Variables en el editor de Prompty" /><br /><sub><b>Variables</b> — completá cada <code>{{variable}}</code> desde la barra inferior, mirá la vista previa y copiá el prompt resuelto.</sub></td>
   </tr>
 </table>
 
@@ -85,9 +85,9 @@ sudo dnf install ./prompty-2.2.0-1.x86_64.rpm
 
 1. **Creá un prompt** con `Nuevo prompt` y escribí un título claro.
 2. **Etiquetá** con `#` (Enter o coma para agregar) y elegí una **carpeta** desde la barra del editor.
-3. **Sumá variables** con `{{variable}}` dentro del cuerpo. El panel de variables aparece solo y podés completar cada valor, ver la vista previa o copiar la plantilla sin resolver.
+3. **Sumá variables** con `{{variable}}` dentro del cuerpo. La barra de completado aparece al pie del editor: se completa una variable por vez (`Enter`/`Tab` avanza, `Shift+Tab` vuelve, los puntos permiten saltar), con vista previa y copia de la plantilla sin resolver. Al completar la última con `Enter`, el prompt resuelto se copia.
 4. **Pegá prompts de una IA**: si traen `[TEMA]`, `<tono>`, `{audiencia}` o `[INSERT TOPIC HERE]`, Prompty te muestra el antes/después y los convierte con un clic. También podés ejecutar la detección manual desde el botón de destellos.
-5. **Copiá** con el botón `Copiar`: se copia el prompt con las variables aplicadas. Si falta completar alguna, el editor te lleva al campo pendiente. En los borradores, copiar un prompt con variables sin completar abre el editor para terminarlo.
+5. **Copiá** con el botón `Copiar` (o `Enter` en la última variable): se copia el prompt con las variables aplicadas. Si falta completar alguna, el foco salta a la primera pendiente en la barra. En los borradores, copiar un prompt con variables sin completar abre el editor para terminarlo.
 6. **Guardá o dejalo como borrador** con el chip de estado; el autoguardado es inmediato y local.
 7. **Encontralo** desde el buscador, la sección `Recientes` o `Carpetas`.
 
@@ -124,7 +124,8 @@ npm run tauri build    # genera los instaladores para tu sistema
 │   └── components/
 │       ├── AppIcon.tsx         # Iconos Majesticons empaquetados (offline)
 │       ├── DotMatrix.tsx       # Widgets dot-matrix del inicio
-│       ├── VariablesPanel.tsx  # Campos de variables + vista previa
+│       ├── VariablesBar.tsx    # Barra de completado paso a paso
+│       ├── InlineVariables.tsx.disabled  # Modelo de relleno en línea (opción A, no compila)
 │       ├── ConvertVariablesDialog.tsx
 │       └── TemplatePreview.tsx
 ├── src-tauri/                  # Backend y configuración de Tauri 2
