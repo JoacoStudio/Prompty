@@ -1,7 +1,7 @@
-import { useEffect } from "react";
 import { Icon } from "./AppIcon";
 import { TemplatePreview } from "./TemplatePreview";
 import type { DetectionResult } from "../lib/variables";
+import { useModal } from "../hooks/useModal";
 
 interface ConvertVariablesDialogProps {
   detection: DetectionResult;
@@ -14,14 +14,7 @@ export function ConvertVariablesDialog({
   onCancel,
   onConfirm,
 }: ConvertVariablesDialogProps) {
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onCancel]);
-
+  const containerRef = useModal<HTMLDivElement>(onCancel);
   const count = detection.uniqueCount;
 
   return (
@@ -32,9 +25,11 @@ export function ConvertVariablesDialog({
       }}
     >
       <div
+        ref={containerRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="convert-vars-title"
+        aria-describedby="convert-vars-desc"
         className="flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-white/[0.09] bg-[#121212] shadow-[0_30px_90px_-20px_rgba(0,0,0,0.95)] anim-slide-up"
       >
         <div className="flex items-start justify-between gap-4 px-6 pb-3 pt-5">
@@ -49,7 +44,7 @@ export function ConvertVariablesDialog({
               >
                 Variables detectadas
               </h2>
-              <p className="mt-1 text-[12px] leading-relaxed text-[#FFFFFF]/45">
+              <p id="convert-vars-desc" className="mt-1 text-[12px] leading-relaxed text-[#FFFFFF]/45">
                 Encontramos {count} variable{count === 1 ? "" : "s"} en el texto.
                 Convertilas al formato de Prompty para completarlas y reutilizarlas.
               </p>

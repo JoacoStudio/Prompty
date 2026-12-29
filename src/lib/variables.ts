@@ -1,6 +1,8 @@
 // Variables de prompt: sintaxis canónica {{variable}} y detección de
 // placeholders típicos de prompts generados por IA ([TEMA], <tono>, {tema}...).
 
+import { stripAccents } from "./text";
+
 export type VariableValues = Record<string, string>;
 
 export interface VariableInfo {
@@ -81,6 +83,17 @@ export function isVariableFilled(name: string, values?: VariableValues): boolean
   return Boolean(values?.[name]?.trim());
 }
 
+/** Deja solo los valores de variables que siguen existiendo en el cuerpo. */
+export function pruneVariableValues(body: string, values?: VariableValues): VariableValues | undefined {
+  if (!values) return undefined;
+  const names = new Set(extractVariables(body).map((v) => v.name));
+  const clean: VariableValues = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (names.has(key) && typeof value === "string") clean[key] = value;
+  }
+  return Object.keys(clean).length > 0 ? clean : undefined;
+}
+
 /** Variables del cuerpo que todavía no tienen un valor utilizable. */
 export function missingVariables(body: string, values?: VariableValues): string[] {
   return extractVariables(body)
@@ -124,10 +137,6 @@ const HTML_TAGS = new Set([
   "tfoot", "th", "thead", "time", "title", "tr", "track", "u", "ul", "var", "video", "wbr",
   "path", "circle", "rect", "line", "polyline", "polygon", "g", "defs", "use",
 ]);
-
-function stripAccents(value: string): string {
-  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-}
 
 function isCandidateInner(inner: string, format: DetectionFormat): boolean {
   const value = inner.trim();

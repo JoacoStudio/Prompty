@@ -1,8 +1,8 @@
 [package]
 name = "prompty"
-version = "2.3.2"
-description = "A Tauri App"
-authors = ["you"]
+version = "2.4.0"
+description = "Tu biblioteca local de prompts"
+authors = ["Joaco"]
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -19,9 +19,6 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-tauri-plugin-opener = "2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

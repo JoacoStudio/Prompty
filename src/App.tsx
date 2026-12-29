@@ -5,8 +5,6 @@ import {
   useRef,
   useState,
   type ClipboardEvent as ReactClipboardEvent,
-  type MouseEvent as ReactMouseEvent,
-  type ReactNode,
 } from "react";
 import { Icon } from "./components/AppIcon";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -18,288 +16,86 @@ import {
 import { VariablesBar } from "./components/VariablesBar";
 import { ConvertVariablesDialog } from "./components/ConvertVariablesDialog";
 import { TemplatePreview } from "./components/TemplatePreview";
+import { ConfirmDialog } from "./components/ConfirmDialog";
+import { RenameFolderDialog } from "./components/RenameFolderDialog";
+import { BackupImportDialog } from "./components/BackupImportDialog";
+import {
+  BTN_ACCENT,
+  BTN_ICON,
+  FOLDER_COLORS,
+  GREETINGS,
+  NAV_ITEMS,
+  WEEK_LABELS,
+} from "./lib/constants";
+import {
+  PanelShell,
+  ResizeHandles,
+  SideRow,
+  SidebarToggleIcon,
+  ToolbarTitle,
+} from "./components/ui";
 import {
   detectPlaceholders,
   extractVariables,
   missingVariables as findMissingVariables,
+  pruneVariableValues,
   renderPrompt,
   type DetectionResult,
-  type VariableValues,
 } from "./lib/variables";
+import { loadJson, saveJson, sanitizeFolders, sanitizePrompts } from "./lib/storage";
+import {
+  emptyWeekly,
+  ensureCurrentWeek,
+  incrementWeekly,
+  normalizeWeekly,
+  weeklyTotal,
+} from "./lib/weekly";
+import {
+  DEFAULT_FOLDER,
+  addFolderToList,
+  deleteFolder,
+  ensureDefaultFolder,
+  folderCounts as countFolderPrompts,
+  renameFolder,
+} from "./lib/folders";
+import { serializeBackup, type BackupData } from "./lib/backup";
+import {
+  initialHistory,
+  moveHistory,
+  pushHistory,
+  sameSnapshot,
+  type NavHistory,
+  type NavSnapshot,
+} from "./lib/navHistory";
+import { formatRelative, longDateLabel } from "./lib/format";
+import { newId, normalizeSearch } from "./lib/text";
+import { dateKey } from "./lib/weekly";
+import {
+  inTauri,
+  startWindowDrag,
+  toggleWindowMaximize,
+  windowAction,
+} from "./lib/window";
+import { useNow } from "./hooks/useNow";
+import type { PromptItem, Section, WeeklyCopies } from "./lib/types";
 import "./App.css";
 
-type Section = "inicio" | "carpetas" | "borrador" | "ajustes";
+const APP_VERSION = __APP_VERSION__;
 
-interface PromptItem {
-  id: string;
-  title: string;
-  body: string;
-  folder: string;
-  tags: string[];
-  isDraft: boolean;
-  updatedAt: number;
-  /** Valores cargados para las variables {{...}} del cuerpo. */
-  variableValues?: VariableValues;
-}
+type ConfirmAction =
+  | { type: "restore" }
+  | { type: "delete-prompt"; id: string; title: string }
+  | { type: "delete-folder"; name: string; count: number };
 
-const APP_VERSION = "2.3.2";
-
-const WEEK_LABELS = ["L", "M", "M", "J", "V", "S", "D"];
-
-const GREETINGS = [
-  "Bienvenido, Joaco",
-  "Buen día, Joaco",
-  "Listo para crear, Joaco",
-  "¿Qué construimos hoy, Joaco?",
-  "Tu espacio de prompts, Joaco",
-];
-
-const NAV_ITEMS: { id: Exclude<Section, "ajustes">; label: string; icon: string }[] = [
-  { id: "inicio", label: "Inicio", icon: "majesticons:home-line" },
-  { id: "carpetas", label: "Carpetas", icon: "majesticons:folder-line" },
-  { id: "borrador", label: "Borrador", icon: "majesticons:paper-fold-line" },
-];
-
-const FOLDER_COLORS = [
-  "text-[#FF6200]",
-  "text-[#5B9DFF]",
-  "text-[#4ADE80]",
-  "text-[#A78BFA]",
-  "text-[#F87171]",
-];
-
-interface NavSnapshot {
-  section: Section;
-  selectedId: string | null;
-  folder: string | null;
-}
-
-const INITIAL_FOLDERS: string[] = [];
-
-const INITIAL_PROMPTS: PromptItem[] = [];
-
-const INITIAL_WEEKLY_COPIES = [0, 0, 0, 0, 0, 0, 0];
-
-function formatRelative(ts: number): string {
-  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
-  if (diffMin < 1) return "ahora";
-  if (diffMin < 60) return `${diffMin}m`;
-  const diffH = Math.floor(diffMin / 60);
-  if (diffH < 24) return `${diffH}h`;
-  const diffD = Math.floor(diffH / 24);
-  return `${diffD}d`;
-}
-
-const BTN_ACCENT =
-  "flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#FF6200]/40 bg-transparent px-3 text-[12px] font-medium text-[#FF6200] transition-colors hover:border-[#FF6200]/70 hover:bg-[#FF6200]/[0.06]";
-
-const BTN_ICON =
-  "flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-white/[0.10] bg-transparent text-[#FFFFFF]/60 transition-colors hover:border-white/[0.20] hover:text-[#FFFFFF]";
-
-function PanelShell({
-  toolbar,
-  children,
-  footer,
-}: {
-  toolbar: ReactNode;
-  children: ReactNode;
-  footer?: ReactNode;
-}) {
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0D0D0D] anim-slide-up">
-      <div className="flex items-center justify-between gap-3 px-5 pb-2 pt-5">{toolbar}</div>
-      <div className="flex-1 overflow-y-auto px-8 pb-10 pt-6">{children}</div>
-      {footer && (
-        <div className="flex items-center justify-between border-t border-white/[0.06] px-8 py-3 text-[11px] text-[#FFFFFF]/30">
-          {footer}
-        </div>
-      )}
-    </div>
+function loadInitialData(): { prompts: PromptItem[]; folders: string[]; weekly: WeeklyCopies } {
+  const prompts = loadJson<PromptItem[]>("prompty_prompts_v3", [], sanitizePrompts);
+  const rawFolders = loadJson<string[]>("prompty_folders_v3", [], sanitizeFolders);
+  const folders = ensureDefaultFolder(rawFolders, prompts);
+  const weekly = ensureCurrentWeek(
+    normalizeWeekly(loadJson<unknown>("prompty_copies_v3", null)),
+    new Date(),
   );
-}
-
-function ToolbarTitle({
-  icon,
-  label,
-  badge,
-}: {
-  icon: string;
-  label: string;
-  badge?: ReactNode;
-}) {
-  return (
-    <div className="flex min-w-0 items-center gap-2.5">
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.10] text-[#FF6200]">
-        <Icon icon={icon} className="size-[16px]" />
-      </span>
-      <span className="truncate text-[13px] font-medium text-[#FFFFFF]/90">{label}</span>
-      {badge !== undefined && (
-        <span className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.10] px-1.5 text-[11px] tabular-nums text-[#FFFFFF]/45">
-          {badge}
-        </span>
-      )}
-    </div>
-  );
-}
-
-function SidebarToggleIcon({ open }: { open: boolean }) {
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="3" y="4" width="18" height="16" rx="3.5" />
-      <line x1="9" y1="4" x2="9" y2="20" />
-      {open && (
-        <rect x="4.5" y="5.5" width="3.4" height="13" rx="1.7" fill="currentColor" stroke="none" opacity="0.45" />
-      )}
-    </svg>
-  );
-}
-
-function SideRow({
-  icon,
-  label,
-  active = false,
-  onClick,
-  iconClassName,
-  trailing,
-}: {
-  icon: string;
-  label: string;
-  active?: boolean;
-  onClick: () => void;
-  iconClassName?: string;
-  trailing?: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-current={active ? "page" : undefined}
-      className={`group flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 px-3 text-left text-[14px] transition-colors ${
-        active
-          ? "bg-white/[0.06] text-[#FFFFFF]"
-          : "bg-transparent text-[#FFFFFF]/80 hover:bg-white/[0.04] hover:text-[#FFFFFF]"
-      }`}
-    >
-      <Icon
-        icon={icon}
-        className={`size-[17px] shrink-0 transition-colors ${
-          iconClassName ?? (active ? "text-[#FF6200]" : "text-[#FFFFFF]/55 group-hover:text-[#FFFFFF]/80")
-        }`}
-      />
-      <span className="flex-1 truncate">{label}</span>
-      {trailing}
-    </button>
-  );
-}
-
-type ResizeDirection =
-  | "North"
-  | "South"
-  | "East"
-  | "West"
-  | "NorthEast"
-  | "NorthWest"
-  | "SouthEast"
-  | "SouthWest";
-
-function inTauri(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-}
-
-async function windowAction(action: "minimize" | "close" | "fullscreen"): Promise<boolean | null> {
-  if (!inTauri()) return null;
-  try {
-    const win = getCurrentWindow();
-    if (action === "minimize") {
-      await win.minimize();
-      return null;
-    }
-    if (action === "close") {
-      await win.close();
-      return null;
-    }
-    const fullscreen = await win.isFullscreen();
-    await win.setFullscreen(!fullscreen);
-    return !fullscreen;
-  } catch {
-    return null;
-  }
-}
-
-function startWindowDrag(e: ReactMouseEvent<HTMLElement>) {
-  if (e.button !== 0 || !inTauri()) return;
-  if ((e.target as HTMLElement).closest("button")) return;
-  void getCurrentWindow().startDragging().catch(() => {});
-}
-
-function toggleWindowMaximize(e: ReactMouseEvent<HTMLElement>) {
-  if (!inTauri()) return;
-  if ((e.target as HTMLElement).closest("button")) return;
-  void getCurrentWindow().toggleMaximize().catch(() => {});
-}
-
-function startWindowResize(e: ReactMouseEvent<HTMLElement>, direction: ResizeDirection) {
-  if (e.button !== 0 || !inTauri()) return;
-  e.preventDefault();
-  void getCurrentWindow().startResizeDragging(direction).catch(() => {});
-}
-
-function ResizeHandles() {
-  return (
-    <>
-      <div
-        onMouseDown={(e) => startWindowResize(e, "North")}
-        className="fixed left-3 right-3 top-0 z-50 h-1.5 cursor-ns-resize"
-      />
-      <div
-        onMouseDown={(e) => startWindowResize(e, "South")}
-        className="fixed bottom-0 left-3 right-3 z-50 h-1.5 cursor-ns-resize"
-      />
-      <div
-        onMouseDown={(e) => startWindowResize(e, "West")}
-        className="fixed bottom-3 left-0 top-3 z-50 w-1.5 cursor-ew-resize"
-      />
-      <div
-        onMouseDown={(e) => startWindowResize(e, "East")}
-        className="fixed bottom-3 right-0 top-3 z-50 w-1.5 cursor-ew-resize"
-      />
-      <div
-        onMouseDown={(e) => startWindowResize(e, "NorthWest")}
-        className="fixed left-0 top-0 z-50 size-3 cursor-nwse-resize"
-      />
-      <div
-        onMouseDown={(e) => startWindowResize(e, "NorthEast")}
-        className="fixed right-0 top-0 z-50 size-3 cursor-nesw-resize"
-      />
-      <div
-        onMouseDown={(e) => startWindowResize(e, "SouthWest")}
-        className="fixed bottom-0 left-0 z-50 size-3 cursor-nesw-resize"
-      />
-      <div
-        onMouseDown={(e) => startWindowResize(e, "SouthEast")}
-        className="fixed bottom-0 right-0 z-50 size-3 cursor-nwse-resize"
-      />
-    </>
-  );
-}
-
-function loadJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
+  return { prompts, folders, weekly };
 }
 
 function App() {
@@ -311,22 +107,29 @@ function App() {
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [viewFolderOpen, setViewFolderOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [navHist, setNavHist] = useState<{ stack: NavSnapshot[]; idx: number }>(() => ({
-    stack: [{ section: "inicio", selectedId: null, folder: null }],
-    idx: 0,
-  }));
-  const skipHistRef = useRef(false);
-  const firstHistRef = useRef(true);
+  const [navHist, setNavHist] = useState<NavHistory>(() =>
+    initialHistory({ section: "inicio", selectedId: null, folder: null }),
+  );
+  const pendingSnapRef = useRef<NavSnapshot | null>(null);
+  const now = useNow();
 
-  const [prompts, setPrompts] = useState<PromptItem[]>(() =>
-    loadJson("prompty_prompts_v3", INITIAL_PROMPTS)
-  );
-  const [folders, setFolders] = useState<string[]>(() =>
-    loadJson("prompty_folders_v3", INITIAL_FOLDERS)
-  );
-  const [weeklyCopies, setWeeklyCopies] = useState<number[]>(() =>
-    loadJson("prompty_copies_v3", INITIAL_WEEKLY_COPIES)
-  );
+  const [initialData] = useState(loadInitialData);
+  const [prompts, setPrompts] = useState<PromptItem[]>(initialData.prompts);
+  const [folders, setFolders] = useState<string[]>(initialData.folders);
+  const [weeklyCopies, setWeeklyCopies] = useState<WeeklyCopies>(initialData.weekly);
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const pendingSaveRef = useRef<{
+    prompts: PromptItem[];
+    folders: string[];
+    weekly: WeeklyCopies;
+  } | null>(null);
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
+  const [folderDialog, setFolderDialog] = useState<{ mode: "rename" | "delete"; name: string } | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [storageWarningDismissed, setStorageWarningDismissed] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -351,17 +154,52 @@ function App() {
     () => GREETINGS[Math.floor(Math.random() * GREETINGS.length)]
   );
 
+  // Persistencia con debounce + flush al cerrar la ventana; avisa si falla la cuota.
   useEffect(() => {
-    localStorage.setItem("prompty_prompts_v3", JSON.stringify(prompts));
-  }, [prompts]);
+    pendingSaveRef.current = { prompts, folders, weekly: weeklyCopies };
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      const data = pendingSaveRef.current;
+      if (!data) return;
+      let error: string | null = null;
+      const results = [
+        saveJson("prompty_prompts_v3", data.prompts),
+        saveJson("prompty_folders_v3", data.folders),
+        saveJson("prompty_copies_v3", data.weekly),
+      ];
+      for (const res of results) {
+        if (!res.ok && !error) error = res.error;
+      }
+      setStorageError(error);
+      if (error) setStorageWarningDismissed(false);
+    }, 250);
+  }, [prompts, folders, weeklyCopies]);
 
   useEffect(() => {
-    localStorage.setItem("prompty_folders_v3", JSON.stringify(folders));
-  }, [folders]);
+    const flush = () => {
+      const data = pendingSaveRef.current;
+      if (!data) return;
+      saveJson("prompty_prompts_v3", data.prompts);
+      saveJson("prompty_folders_v3", data.folders);
+      saveJson("prompty_copies_v3", data.weekly);
+    };
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", flush);
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    };
+  }, []);
 
+  // Mantiene los datos de copias al día si la app queda abierta al cambiar la semana.
   useEffect(() => {
-    localStorage.setItem("prompty_copies_v3", JSON.stringify(weeklyCopies));
-  }, [weeklyCopies]);
+    setWeeklyCopies((prev) => {
+      const next = ensureCurrentWeek(prev, new Date());
+      return next === prev ? prev : next;
+    });
+  }, [now]);
 
   const selectedPrompt = useMemo(
     () => prompts.find((p) => p.id === selectedId) ?? null,
@@ -465,7 +303,7 @@ function App() {
       : NAV_ITEMS.find((i) => i.id === activeSection)?.label ?? "Inicio";
 
   const filteredPrompts = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = normalizeSearch(search);
     return prompts
       .filter((p) => {
         if (activeSection === "borrador" && !p.isDraft) return false;
@@ -474,33 +312,34 @@ function App() {
         }
         if (!q) return true;
         return (
-          p.title.toLowerCase().includes(q) ||
-          p.body.toLowerCase().includes(q) ||
-          p.folder.toLowerCase().includes(q) ||
-          p.tags.some((t) => t.toLowerCase().includes(q))
+          normalizeSearch(p.title).includes(q) ||
+          normalizeSearch(p.body).includes(q) ||
+          normalizeSearch(p.folder).includes(q) ||
+          p.tags.some((t) => normalizeSearch(t).includes(q))
         );
       })
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }, [prompts, search, activeSection, selectedFolder]);
 
-  const totalCopies = weeklyCopies.reduce((sum, v) => sum + v, 0);
+  const totalCopies = weeklyTotal(weeklyCopies);
   const draftsCount = prompts.filter((p) => p.isDraft).length;
-  const folderCounts = useMemo(
-    () =>
-      folders.map((name) => ({
-        name,
-        count: prompts.filter((p) => p.folder === name).length,
-      })),
-    [folders, prompts]
+  const folderCounts = useMemo(() => countFolderPrompts(folders, prompts), [folders, prompts]);
+  const folderCountMap = useMemo(
+    () => new Map(folderCounts.map((f) => [f.name, f.count] as const)),
+    [folderCounts],
   );
 
   function createPrompt(asDraft = activeSection === "borrador") {
-    const id = String(Date.now());
+    const id = newId();
+    const folder =
+      selectedFolder && folders.includes(selectedFolder)
+        ? selectedFolder
+        : folders[0] ?? DEFAULT_FOLDER;
     const newItem: PromptItem = {
       id,
       title: "",
       body: "",
-      folder: selectedFolder ?? folders[0] ?? "General",
+      folder,
       tags: [],
       isDraft: asDraft,
       updatedAt: Date.now(),
@@ -509,16 +348,32 @@ function App() {
     setSelectedId(id);
     if (activeSection === "ajustes") setActiveSection("inicio");
   }
+  const createPromptRef = useRef(createPrompt);
+  createPromptRef.current = createPrompt;
 
   function updatePrompt(id: string, patch: Partial<PromptItem>) {
     setPrompts((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, ...patch, updatedAt: Date.now() } : p))
+      prev.map((p) => {
+        if (p.id !== id) return p;
+        const next: PromptItem = { ...p, ...patch, updatedAt: Date.now() };
+        if (patch.body !== undefined) {
+          const pruned = pruneVariableValues(
+            patch.body,
+            patch.variableValues ?? p.variableValues,
+          );
+          if (pruned === undefined) delete next.variableValues;
+          else next.variableValues = pruned;
+        }
+        return next;
+      }),
     );
   }
 
   function deletePrompt(id: string) {
     setPrompts((prev) => prev.filter((p) => p.id !== id));
     if (selectedId === id) setSelectedId(null);
+    setConfirmAction(null);
+    showToast("Prompt eliminado");
   }
 
   function addTag(prompt: PromptItem) {
@@ -536,14 +391,110 @@ function App() {
   }
 
   function addFolder() {
-    const clean = newFolderName.trim();
-    if (!clean || folders.includes(clean)) return;
-    setFolders((prev) => [...prev, clean]);
-    setSelectedFolder(clean);
+    const res = addFolderToList(folders, newFolderName);
+    if (!res.ok) {
+      if (newFolderName.trim()) showToast(res.error ?? "No se pudo crear la carpeta");
+      return;
+    }
+    setFolders(res.folders);
+    setSelectedFolder(res.name ?? null);
     setActiveSection("carpetas");
     setNewFolderName("");
     setNewFolderOpen(false);
     setViewFolderOpen(false);
+  }
+
+  function applyRenameFolder(oldName: string, rawNewName: string) {
+    const res = renameFolder(folders, prompts, oldName, rawNewName);
+    if (!res.ok) {
+      showToast(res.error ?? "No se pudo renombrar la carpeta");
+      return false;
+    }
+    setFolders(res.folders);
+    setPrompts(res.prompts);
+    if (selectedFolder === oldName) setSelectedFolder(res.name ?? rawNewName.trim());
+    setFolderDialog(null);
+    setRenameValue("");
+    showToast("Carpeta renombrada");
+    return true;
+  }
+
+  function applyDeleteFolder(name: string) {
+    const res = deleteFolder(folders, prompts, name);
+    if (!res.ok) {
+      showToast(res.error ?? "No se pudo eliminar la carpeta");
+      return;
+    }
+    setFolders(res.folders);
+    setPrompts(res.prompts);
+    if (selectedFolder === name) setSelectedFolder(null);
+    setConfirmAction(null);
+    setFolderDialog(null);
+    showToast(`Carpeta «${name}» eliminada · sus prompts pasaron a ${DEFAULT_FOLDER}`);
+  }
+
+  function restoreAll() {
+    setPrompts([]);
+    setFolders([DEFAULT_FOLDER]);
+    setWeeklyCopies(emptyWeekly(new Date()));
+    setSelectedId(null);
+    setSelectedFolder(null);
+    setSearch("");
+    setSearchOpen(false);
+    setDetectDialog(null);
+    setPreviewMode(false);
+    setActiveVar(null);
+    setImportOpen(false);
+    setConfirmAction(null);
+    setStorageError(null);
+    showToast("Datos restaurados");
+  }
+
+  function handleExportBackup() {
+    const json = serializeBackup({
+      exportedAt: new Date().toISOString(),
+      prompts,
+      folders,
+      weeklyCopies,
+    });
+    if (inTauri()) {
+      void writeToClipboard(json).then((ok) =>
+        showToast(
+          ok
+            ? "Backup copiado al portapapeles"
+            : "No se pudo copiar el backup",
+        ),
+      );
+      return;
+    }
+    try {
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `prompty-backup-${dateKey(new Date())}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast("Backup exportado");
+    } catch {
+      void writeToClipboard(json).then((ok) =>
+        showToast(ok ? "Backup copiado al portapapeles" : "No se pudo exportar el backup"),
+      );
+    }
+  }
+
+  function handleImportBackup(data: BackupData) {
+    setPrompts(data.prompts);
+    setFolders(ensureDefaultFolder(data.folders, data.prompts));
+    setWeeklyCopies(ensureCurrentWeek(data.weeklyCopies, new Date()));
+    setSelectedId(null);
+    setSelectedFolder(null);
+    setSearch("");
+    setDetectDialog(null);
+    setImportOpen(false);
+    showToast(`Backup importado: ${data.prompts.length} prompt${data.prompts.length === 1 ? "" : "s"} y ${data.folders.length} carpeta${data.folders.length === 1 ? "" : "s"}`);
   }
 
   function setVariableValue(prompt: PromptItem, name: string, value: string) {
@@ -561,15 +512,16 @@ function App() {
     }
   }
 
-  type CopyResult = "copied" | "missing" | "empty";
+  type CopyResult = "copied" | "missing" | "empty" | "error";
 
   async function copyPrompt(item: PromptItem): Promise<CopyResult> {
     if (!item.body.trim()) return "empty";
     if (findMissingVariables(item.body, item.variableValues).length > 0) return "missing";
 
-    await writeToClipboard(renderPrompt(item.body, item.variableValues));
-    const todayIdx = (new Date().getDay() + 6) % 7;
-    setWeeklyCopies((prev) => prev.map((v, i) => (i === todayIdx ? v + 1 : v)));
+    const ok = await writeToClipboard(renderPrompt(item.body, item.variableValues));
+    if (!ok) return "error";
+    const stamp = new Date();
+    setWeeklyCopies((prev) => incrementWeekly(ensureCurrentWeek(prev, stamp), stamp));
     setCopiedId(item.id);
     setTimeout(() => setCopiedId((cur) => (cur === item.id ? null : cur)), 1600);
     return "copied";
@@ -604,6 +556,10 @@ function App() {
       focusVariable(selectedMissing[0]);
       return;
     }
+    if (result === "error") {
+      showToast("No se pudo copiar al portapapeles");
+      return;
+    }
     setActiveVar(null);
     setVarFocusTick((t) => t + 1);
     showToast("Prompt copiado al portapapeles");
@@ -625,6 +581,10 @@ function App() {
         pendingFocusRef.current = firstMissing ?? null;
         setSelectedId(item.id);
       }
+      return;
+    }
+    if (result === "error") {
+      showToast("No se pudo copiar al portapapeles");
     }
   }
 
@@ -698,35 +658,63 @@ function App() {
   }, []);
 
   useEffect(() => {
-    const next = { section: activeSection, selectedId, folder: selectedFolder };
-    if (firstHistRef.current) {
-      firstHistRef.current = false;
-      setNavHist((h) => ({ ...h, stack: [next], idx: 0 }));
-      return;
-    }
-    if (skipHistRef.current) {
-      skipHistRef.current = false;
-      return;
-    }
-    setNavHist((h) => {
-      const last = h.stack[h.idx];
-      if (last && last.section === next.section && last.selectedId === next.selectedId && last.folder === next.folder) {
-        return h;
+    const next: NavSnapshot = { section: activeSection, selectedId, folder: selectedFolder };
+    const pending = pendingSnapRef.current;
+    if (pending) {
+      if (sameSnapshot(pending, next)) {
+        pendingSnapRef.current = null;
+        return;
       }
-      const stack = [...h.stack.slice(0, h.idx + 1), next].slice(-50);
-      return { stack, idx: stack.length - 1 };
-    });
+      pendingSnapRef.current = null;
+    }
+    setNavHist((h) => pushHistory(h, next));
   }, [activeSection, selectedId, selectedFolder]);
 
   function gotoHist(target: number) {
-    if (target < 0 || target >= navHist.stack.length) return;
-    const snapshot = navHist.stack[target];
-    skipHistRef.current = true;
-    setNavHist((h) => ({ ...h, idx: target }));
-    setActiveSection(snapshot.section);
-    setSelectedId(snapshot.selectedId);
-    setSelectedFolder(snapshot.folder);
+    const moved = moveHistory(navHist, target);
+    if (!moved) return;
+    pendingSnapRef.current = moved.snapshot;
+    setNavHist(moved.history);
+    setActiveSection(moved.snapshot.section);
+    setSelectedId(moved.snapshot.selectedId);
+    setSelectedFolder(moved.snapshot.folder);
   }
+
+  // Atajos globales: Ctrl/Cmd+K busca, Ctrl/Cmd+N nuevo prompt, Escape cierra búsqueda.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (mod && key === "k") {
+        e.preventDefault();
+        setPanelOpen(true);
+        setSearchOpen(true);
+        window.requestAnimationFrame(() => searchInputRef.current?.focus());
+        return;
+      }
+      if (mod && key === "n") {
+        const target = e.target as HTMLElement | null;
+        const typing =
+          !!target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable);
+        if (typing || detectDialog || confirmAction || folderDialog || importOpen) return;
+        e.preventDefault();
+        createPromptRef.current();
+        return;
+      }
+      if (e.key === "Escape" && !detectDialog && !confirmAction && !folderDialog && !importOpen) {
+        if (searchOpen || search) {
+          setSearch("");
+          setSearchOpen(false);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [searchOpen, search, detectDialog, confirmAction, folderDialog, importOpen]);
 
   const viewMeta =
     activeSection === "ajustes"
@@ -766,7 +754,7 @@ function App() {
               aria-label="Cerrar ventana"
               title="Cerrar"
               onClick={() => void windowAction("close")}
-              className="size-3 cursor-pointer rounded-full border-0 bg-[#FF5F57] p-0 transition hover:brightness-110 active:scale-90"
+              className="relative size-3 cursor-pointer rounded-full border-0 bg-[#FF5F57] p-0 transition after:absolute after:-inset-2 after:content-[''] hover:brightness-110 active:scale-90"
             >
             </button>
             <button
@@ -774,7 +762,7 @@ function App() {
               aria-label="Minimizar"
               title="Minimizar"
               onClick={() => void windowAction("minimize")}
-              className="size-3 cursor-pointer rounded-full border-0 bg-[#FFBD2E] p-0 transition hover:brightness-110 active:scale-90"
+              className="relative size-3 cursor-pointer rounded-full border-0 bg-[#FFBD2E] p-0 transition after:absolute after:-inset-2 after:content-[''] hover:brightness-110 active:scale-90"
             >
             </button>
             <button
@@ -786,7 +774,7 @@ function App() {
                   if (state !== null) setIsFullscreen(state);
                 })
               }
-              className="size-3 cursor-pointer rounded-full border-0 bg-[#28C840] p-0 transition hover:brightness-110 active:scale-90"
+              className="relative size-3 cursor-pointer rounded-full border-0 bg-[#28C840] p-0 transition after:absolute after:-inset-2 after:content-[''] hover:brightness-110 active:scale-90"
             >
             </button>
           </div>
@@ -850,7 +838,7 @@ function App() {
             }`}
           >
             <div className="flex items-center justify-between px-5 pb-3 pt-3">
-              <span className="flex items-center gap-1.5 text-[18px] font-semibold leading-none tracking-[-0.02em] text-[#FFFFFF]">
+              <span className="flex items-center gap-1.5 text-[18px] font-bold leading-none tracking-[-0.02em] text-[#FFFFFF]">
                 Prompty
                 <Icon icon="majesticons:chevron-down-line" className="size-4 text-[#FFFFFF]/40" />
               </span>
@@ -900,12 +888,14 @@ function App() {
               <div className="px-5 pb-3">
                 <div className="flex h-8 items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 transition-colors focus-within:border-[#FF6200]/50">
                   <input
+                    ref={searchInputRef}
                     type="text"
                     autoFocus
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
+                    aria-label="Buscar prompts"
                     placeholder="Buscar..."
-                    className="w-full bg-transparent text-[11px] text-[#FFFFFF] placeholder-[#FFFFFF]/25 focus:outline-none select-text"
+                    className="w-full bg-transparent text-[11px] text-[#FFFFFF] placeholder-[#FFFFFF]/40 focus:outline-none select-text"
                   />
                   {search && (
                     <button
@@ -972,8 +962,8 @@ function App() {
                         setSelectedFolder((cur) => (cur === folder ? null : folder));
                       }}
                       trailing={
-                        <span className="text-[10px] tabular-nums text-[#FFFFFF]/30">
-                          {prompts.filter((p) => p.folder === folder).length}
+                        <span className="text-[10px] tabular-nums text-[#FFFFFF]/40">
+                          {folderCountMap.get(folder) ?? 0}
                         </span>
                       }
                     />
@@ -1062,7 +1052,7 @@ function App() {
                               </span>
                             </span>
                             <span className="pl-3.5 text-[10px] text-[#FFFFFF]/30">
-                              {formatRelative(item.updatedAt)}
+                              {formatRelative(item.updatedAt, now)}
                               {item.isDraft ? " · borrador" : ""}
                             </span>
                           </button>
@@ -1084,7 +1074,7 @@ function App() {
             toolbar={
               <>
                 <ToolbarTitle icon="majesticons:settings-cog-line" label="Ajustes" />
-                <span className="text-[11px] text-[#FFFFFF]/30">v{APP_VERSION}</span>
+                <span className="text-[11px] text-[#FFFFFF]/40">v{APP_VERSION}</span>
               </>
             }
             footer={
@@ -1099,27 +1089,38 @@ function App() {
                 <h2 className="text-[28px] font-normal leading-tight tracking-[-0.01em] text-[#FFFFFF]">
                   Ajustes
                 </h2>
-                <p className="mt-2 text-[12px] text-[#FFFFFF]/35">
+                <p className="mt-2 text-[12px] text-[#FFFFFF]/40">
                   Configuración y datos de tu espacio de prompts.
                 </p>
               </div>
+
+              {storageError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-3 rounded-2xl border border-red-400/35 bg-red-400/[0.07] px-5 py-4 text-[12px] leading-relaxed text-red-200"
+                >
+                  <Icon icon="majesticons:alert-circle-line" className="mt-0.5 size-4 shrink-0 text-red-300" />
+                  <div>
+                    <p className="font-medium text-red-200">No se pudo guardar en el almacenamiento local</p>
+                    <p className="mt-1 text-red-200/70">
+                      Es posible que el espacio esté lleno. Exportá una copia de seguridad para no perder
+                      tus datos. Detalle: {storageError}
+                    </p>
+                  </div>
+                </div>
+              )}
 
               <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-6">
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <p className="text-[13px] text-[#FFFFFF]/85">Datos locales</p>
-                    <p className="mt-1 text-[11px] text-[#FFFFFF]/35">
+                    <p className="mt-1 text-[11px] text-[#FFFFFF]/40">
                       {prompts.length} prompts · {folders.length} carpetas
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setPrompts(INITIAL_PROMPTS);
-                      setFolders(INITIAL_FOLDERS);
-                      setWeeklyCopies(INITIAL_WEEKLY_COPIES);
-                      setSelectedId(null);
-                    }}
+                    onClick={() => setConfirmAction({ type: "restore" })}
                     className="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.10] bg-transparent px-3 text-[12px] text-[#FFFFFF]/60 transition-colors hover:border-red-400/40 hover:text-red-400"
                   >
                     <Icon icon="majesticons:delete-bin-line" className="size-3.5" />
@@ -1164,6 +1165,28 @@ function App() {
                       <span className="text-[#FFFFFF]/55">{"{tema}"}</span>, Prompty te
                       ofrece convertirlos automáticamente al formato de variables.
                     </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-6">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-[13px] text-[#FFFFFF]/85">Copia de seguridad</p>
+                    <p className="mt-1 max-w-md text-[11px] leading-relaxed text-[#FFFFFF]/40">
+                      Exportá tus prompts, carpetas y estadísticas a un archivo JSON, o importalos en
+                      otro equipo. Importar reemplaza los datos actuales.
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button type="button" onClick={handleExportBackup} className={BTN_ACCENT}>
+                      <Icon icon="majesticons:download-line" className="size-4" />
+                      Exportar
+                    </button>
+                    <button type="button" onClick={() => setImportOpen(true)} className={BTN_ICON + " w-auto gap-1.5 px-3 text-[12px]"}>
+                      <Icon icon="majesticons:upload-line" className="size-4" />
+                      Importar
+                    </button>
                   </div>
                 </div>
               </div>
@@ -1282,7 +1305,13 @@ function App() {
 
                   <button
                     type="button"
-                    onClick={() => deletePrompt(selectedPrompt.id)}
+                    onClick={() =>
+                      setConfirmAction({
+                        type: "delete-prompt",
+                        id: selectedPrompt.id,
+                        title: selectedPrompt.title || "Sin título",
+                      })
+                    }
                     title="Eliminar"
                     aria-label="Eliminar prompt"
                     className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-white/[0.10] bg-transparent text-[#FFFFFF]/45 transition-colors hover:border-red-400/40 hover:text-red-400"
@@ -1318,7 +1347,7 @@ function App() {
                           type="button"
                           onClick={() => removeTag(selectedPrompt, tag)}
                           aria-label={`Quitar etiqueta ${tag}`}
-                          className="cursor-pointer border-0 bg-transparent p-0 leading-none text-[#FFFFFF]/25 opacity-0 transition group-hover:opacity-100 hover:text-[#FF6200]"
+                          className="cursor-pointer border-0 bg-transparent p-0 leading-none text-[#FFFFFF]/45 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 hover:text-[#FF6200]"
                         >
                           ×
                         </button>
@@ -1484,41 +1513,73 @@ function App() {
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {folders.map((folder, idx) => {
-                  const count = prompts.filter((p) => p.folder === folder).length;
+                  const count = folderCountMap.get(folder) ?? 0;
                   const isActive = selectedFolder === folder;
+                  const isDefault = folder.toLowerCase() === DEFAULT_FOLDER.toLowerCase();
                   return (
-                    <button
+                    <div
                       key={folder}
-                      type="button"
-                      onClick={() => {
-                        setSelectedFolder((cur) => (cur === folder ? null : folder));
-                        setSelectedId(null);
-                      }}
-                      className={`group flex cursor-pointer items-center gap-3 rounded-2xl border p-4 text-left transition-colors ${
+                      className={`group flex items-center gap-2 rounded-2xl border p-2 pr-2.5 transition-colors ${
                         isActive
                           ? "border-[#FF6200]/40 bg-[#FF6200]/[0.06]"
                           : "border-white/[0.07] bg-white/[0.02] hover:border-white/[0.16]"
                       }`}
                     >
-                      <span
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] ${
-                          FOLDER_COLORS[idx % FOLDER_COLORS.length]
-                        }`}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedFolder((cur) => (cur === folder ? null : folder));
+                          setSelectedId(null);
+                        }}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 border-0 bg-transparent p-2 text-left"
                       >
-                        <Icon icon="majesticons:folder-line" className="size-[18px]" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[14px] text-[#FFFFFF]/90">
-                          {folder}
+                        <span
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] ${
+                            FOLDER_COLORS[idx % FOLDER_COLORS.length]
+                          }`}
+                        >
+                          <Icon icon="majesticons:folder-line" className="size-[18px]" />
                         </span>
-                        <span className="block text-[11px] text-[#FFFFFF]/35">
-                          {count} prompt{count === 1 ? "" : "s"}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[14px] text-[#FFFFFF]/90">
+                            {folder}
+                          </span>
+                          <span className="block text-[11px] text-[#FFFFFF]/40">
+                            {count} prompt{count === 1 ? "" : "s"}
+                          </span>
                         </span>
-                      </span>
-                      <span className="flex h-6 min-w-6 items-center justify-center rounded-md border border-white/[0.10] px-1.5 text-[11px] tabular-nums text-[#FFFFFF]/45">
-                        {count}
-                      </span>
-                    </button>
+                        <span className="flex h-6 min-w-6 items-center justify-center rounded-md border border-white/[0.10] px-1.5 text-[11px] tabular-nums text-[#FFFFFF]/45">
+                          {count}
+                        </span>
+                      </button>
+                      {!isDefault && (
+                        <span className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRenameValue(folder);
+                              setFolderDialog({ mode: "rename", name: folder });
+                            }}
+                            title={`Renombrar ${folder}`}
+                            aria-label={`Renombrar carpeta ${folder}`}
+                            className="flex size-7 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-[#FFFFFF]/40 transition-colors hover:bg-white/[0.06] hover:text-[#FFFFFF]"
+                          >
+                            <Icon icon="majesticons:edit-pen-2-line" className="size-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFolderDialog({ mode: "delete", name: folder })
+                            }
+                            title={`Eliminar ${folder}`}
+                            aria-label={`Eliminar carpeta ${folder}`}
+                            className="flex size-7 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-[#FFFFFF]/40 transition-colors hover:bg-red-400/[0.08] hover:text-red-400"
+                          >
+                            <Icon icon="majesticons:delete-bin-line" className="size-4" />
+                          </button>
+                        </span>
+                      )}
+                    </div>
                   );
                 })}
 
@@ -1585,7 +1646,7 @@ function App() {
                           {item.title || "Sin título"}
                         </span>
                         <span className="hidden shrink-0 text-[11px] text-[#FFFFFF]/30 sm:block">
-                          {formatRelative(item.updatedAt)}
+                          {formatRelative(item.updatedAt, now)}
                         </span>
                         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] text-[#FFFFFF]/40 opacity-0 transition group-hover:opacity-100">
                           <Icon icon="majesticons:arrow-right-line" className="size-3.5" />
@@ -1667,7 +1728,7 @@ function App() {
                           {item.title || "Sin título"}
                         </span>
                         <span className="mt-0.5 block text-[11px] text-[#FFFFFF]/35">
-                          {item.folder} · {formatRelative(item.updatedAt)}
+                          {item.folder} · {formatRelative(item.updatedAt, now)}
                         </span>
                       </button>
                       <button
@@ -1733,12 +1794,8 @@ function App() {
                 <h2 className="text-[28px] font-normal leading-tight tracking-[-0.01em] text-[#FFFFFF]">
                   {greeting}
                 </h2>
-                <p className="mt-2 text-[12px] capitalize text-[#FFFFFF]/35">
-                  {new Date().toLocaleDateString("es-AR", {
-                    weekday: "long",
-                    day: "numeric",
-                    month: "long",
-                  })}
+                <p className="mt-2 text-[12px] text-[#FFFFFF]/40">
+                  {longDateLabel(new Date(now))}
                 </p>
               </div>
 
@@ -1777,7 +1834,7 @@ function App() {
                   <DotWeeklyChart
                     data={WEEK_LABELS.map((label, idx) => ({
                       label,
-                      count: weeklyCopies[idx] ?? 0,
+                      count: weeklyCopies.days[idx] ?? 0,
                     }))}
                     maxRows={6}
                     dotSize={6}
@@ -1802,11 +1859,90 @@ function App() {
         </div>
       )}
 
+      {storageError && !storageWarningDismissed && (
+        <div
+          role="alert"
+          className="anim-slide-up fixed left-1/2 top-14 z-[65] flex max-w-[min(92vw,620px)] -translate-x-1/2 items-start gap-3 rounded-xl border border-red-400/35 bg-[#1C1414] px-4 py-3 text-[12px] leading-relaxed text-red-200 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.9)]"
+        >
+          <Icon icon="majesticons:alert-circle-line" className="mt-0.5 size-4 shrink-0 text-red-300" />
+          <span className="flex-1">
+            No se pudo guardar en el almacenamiento local. Exportá tus datos desde Ajustes para no
+            perderlos.
+          </span>
+          <button
+            type="button"
+            onClick={() => setStorageWarningDismissed(true)}
+            aria-label="Cerrar aviso"
+            className="-mr-1 cursor-pointer border-0 bg-transparent px-1 text-sm leading-none text-red-200/60 hover:text-red-200"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {detectDialog && (
         <ConvertVariablesDialog
           detection={detectDialog.detection}
           onCancel={cancelDetection}
           onConfirm={confirmDetection}
+        />
+      )}
+
+      {confirmAction?.type === "restore" && (
+        <ConfirmDialog
+          title="¿Restaurar todos los datos?"
+          message={`Se borrarán ${prompts.length} prompt${prompts.length === 1 ? "" : "s"}, ${folders.length} carpeta${folders.length === 1 ? "" : "s"} y las estadísticas de copias. Esta acción no se puede deshacer.`}
+          confirmLabel="Restaurar todo"
+          onConfirm={restoreAll}
+          onCancel={() => setConfirmAction(null)}
+        />
+      )}
+
+      {confirmAction?.type === "delete-prompt" && (
+        <ConfirmDialog
+          title={`¿Eliminar «${confirmAction.title}»?`}
+          message="El prompt se eliminará de tu biblioteca. Esta acción no se puede deshacer."
+          confirmLabel="Eliminar"
+          onConfirm={() => deletePrompt(confirmAction.id)}
+          onCancel={() => setConfirmAction(null)}
+        />
+      )}
+
+      {confirmAction?.type === "delete-folder" && (
+        <ConfirmDialog
+          title={`¿Eliminar la carpeta «${confirmAction.name}»?`}
+          message={`Sus ${folderCountMap.get(confirmAction.name) ?? 0} prompt${(folderCountMap.get(confirmAction.name) ?? 0) === 1 ? "" : "s"} se moverán a ${DEFAULT_FOLDER}. Esta acción no se puede deshacer.`}
+          confirmLabel="Eliminar carpeta"
+          onConfirm={() => applyDeleteFolder(confirmAction.name)}
+          onCancel={() => setConfirmAction(null)}
+        />
+      )}
+
+      {folderDialog?.mode === "rename" && (
+        <RenameFolderDialog
+          initialName={renameValue}
+          onCancel={() => {
+            setFolderDialog(null);
+            setRenameValue("");
+          }}
+          onConfirm={(name) => applyRenameFolder(folderDialog.name, name)}
+        />
+      )}
+
+      {folderDialog?.mode === "delete" && (
+        <ConfirmDialog
+          title={`¿Eliminar la carpeta «${folderDialog.name}»?`}
+          message={`Sus ${folderCountMap.get(folderDialog.name) ?? 0} prompt${(folderCountMap.get(folderDialog.name) ?? 0) === 1 ? "" : "s"} se moverán a ${DEFAULT_FOLDER}. Esta acción no se puede deshacer.`}
+          confirmLabel="Eliminar carpeta"
+          onConfirm={() => applyDeleteFolder(folderDialog.name)}
+          onCancel={() => setFolderDialog(null)}
+        />
+      )}
+
+      {importOpen && (
+        <BackupImportDialog
+          onCancel={() => setImportOpen(false)}
+          onImport={handleImportBackup}
         />
       )}
     </div>

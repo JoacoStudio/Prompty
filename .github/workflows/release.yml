@@ -63,6 +63,6 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "Prompty v__VERSION__"
-          releaseBody: "Prompty v__VERSION__ con la nueva interfaz (barra propia, sidebar estilo Codex, editor a pantalla completa y vistas por sección). Incluye instaladores para Linux y Windows."
+          releaseBody: "Prompty v__VERSION__ — Tu biblioteca local de prompts: variables editables, carpetas, borradores, copia de seguridad e importación. Incluye instaladores para Linux y Windows."
           releaseDraft: false
           prerelease: false
